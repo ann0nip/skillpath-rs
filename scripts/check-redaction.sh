@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# Scan tracked files for home paths, emails, Cursor session ids, and token-shaped
+# strings. Prints file:line for each hit and never prints the match itself.
+# Cargo.lock is skipped. The only allow-listed content file is the synthetic
+# session fixture. Docs use /Users/<name> and example.com / example.org.
+# Bash 3.2: hits are a plain list, not an associative array.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+# Built from pieces so this file does not contain a literal hit.
+users_prefix='/Users/'
+home_prefix='/home/'
+bc_prefix='bc-'
+sk_prefix='sk-'
+xai_prefix='xai-'
+pat_prefix='github_pat_'
+gh_token='gh[opsru]_'
+example_com='@example.com'
+example_org='@example.org'
+agents_host='cursor.com/'
+agents_path='agents/'
+bcid_name='bcId'
+bcid_key="${bcid_name}="
+
+home_pattern="${users_prefix}[A-Za-z0-9]|${home_prefix}[A-Za-z0-9]"
+# URL-encoded /Users/ and /home/ prefixes. The character class keeps this file free of a literal.
+enc_pattern="%2[Ff](Users|home)%2[Ff][A-Za-z0-9]"
+session_pattern="${bc_prefix}[0-9a-fA-F]{8}-"
+# Hex lookarounds, not a word boundary, so an underscore before a UUID still matches.
+uuid_pattern='(^|[^0-9A-Fa-f])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}($|[^0-9A-Fa-f])'
+token_pattern="(^|[^A-Za-z0-9])(${sk_prefix}|${xai_prefix})[A-Za-z0-9_-]{20,}|(^|[^A-Za-z0-9])${gh_token}[A-Za-z0-9]{20,}|(^|[^A-Za-z0-9])${pat_prefix}[A-Za-z0-9_]{20,}"
+email_pattern='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+link_pattern="${agents_host}${agents_path}|${bcid_key}"
+
+# Keep this list small. Docs are not skipped: their examples are written so the
+# patterns do not match. Only the synthetic fixture holds real-looking samples.
+is_skipped() {
+  case "$1" in
+    Cargo.lock)
+      return 0
+      ;;
+    scripts/tests/session-sample.jsonl)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+hits_file=$(mktemp)
+trap 'rm -f "$hits_file"' EXIT
+
+note_line() {
+  printf '%s:%s\n' "$1" "$2" >> "$hits_file"
+}
+
+scan_pattern() {
+  local file=$1
+  local pattern=$2
+  local out row lineno
+  out=$(grep -n -E -e "$pattern" -- "$file" 2>/dev/null || true)
+  [[ -z "$out" ]] && return 0
+  while IFS= read -r row; do
+    lineno=${row%%:*}
+    note_line "$file" "$lineno"
+  done <<EOF
+$out
+EOF
+}
+
+scan_emails() {
+  local file=$1
+  local out row lineno content addrs addr allowed
+  out=$(grep -n -E -e "$email_pattern" -- "$file" 2>/dev/null || true)
+  [[ -z "$out" ]] && return 0
+  while IFS= read -r row; do
+    lineno=${row%%:*}
+    content=${row#*:}
+    addrs=$(printf '%s\n' "$content" | grep -o -E "$email_pattern" || true)
+    [[ -z "$addrs" ]] && continue
+    while IFS= read -r addr; do
+      [[ -z "$addr" ]] && continue
+      # Noreply addresses are not allowed in file contents. They belong in
+      # commit metadata, and the commit scan drops Co-authored-by lines first.
+      allowed=0
+      if [[ "$addr" == *"$example_com" || "$addr" == *"$example_org" ]]; then
+        allowed=1
+      fi
+      if [[ "$allowed" -eq 0 ]]; then
+        note_line "$file" "$lineno"
+      fi
+    done <<EOF
+$addrs
+EOF
+  done <<EOF
+$out
+EOF
+}
+
+scan_file() {
+  local file=$1
+  [[ -f "$file" ]] || return 0
+  scan_pattern "$file" "$home_pattern"
+  scan_pattern "$file" "$enc_pattern"
+  scan_pattern "$file" "$session_pattern"
+  scan_pattern "$file" "$uuid_pattern"
+  scan_pattern "$file" "$token_pattern"
+  scan_pattern "$file" "$link_pattern"
+  scan_emails "$file"
+}
+
+scan_text_line() {
+  local label=$1
+  local lineno=$2
+  local text=$3
+  local tmp kept
+  tmp=$(mktemp)
+  printf '%s\n' "$text" > "$tmp"
+  scan_file "$tmp"
+  if grep -q -F "${tmp}:" "$hits_file"; then
+    kept=$(grep -v -F "${tmp}:" "$hits_file" || true)
+    if [[ -n "$kept" ]]; then
+      printf '%s\n' "$kept" > "$hits_file"
+    else
+      : > "$hits_file"
+    fi
+    note_line "$label" "$lineno"
+  fi
+  rm -f "$tmp"
+}
+
+scan_cached_diff() {
+  local file="" lineno=0 row text tmp kept
+  while IFS= read -r row; do
+    if [[ "$row" == "diff --git "* ]]; then
+      file=""
+      continue
+    fi
+    if [[ "$row" == "+++ /dev/null" ]]; then
+      file=""
+      continue
+    fi
+    if [[ "$row" == "+++ b/"* ]]; then
+      file=${row#+++ b/}
+      if is_skipped "$file"; then
+        file=""
+      fi
+      continue
+    fi
+    if [[ "$row" == "@@ "* ]]; then
+      lineno=${row#*+}
+      lineno=${lineno%%[!0-9]*}
+      continue
+    fi
+    # A file line that starts with ++ is "+++..." in the diff. Only the
+    # "+++ b/" header was skipped above, so this line is still content.
+    if [[ -z "$file" || "$row" != "+"* ]]; then
+      continue
+    fi
+    text=${row:1}
+    scan_text_line "$file" "$lineno" "$text"
+    lineno=$((lineno + 1))
+  done < <(git diff --cached --unified=0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/)
+}
+
+scan_commits() {
+  local range=$1
+  local hash="" lineno=0 row
+  while IFS= read -r row; do
+    if [[ "$row" == "COMMIT "* ]]; then
+      hash=${row#COMMIT }
+      lineno=0
+      continue
+    fi
+    lineno=$((lineno + 1))
+    # Trailers are the only place a noreply address may appear.
+    if [[ "$row" == "Co-authored-by:"* ]]; then
+      continue
+    fi
+    scan_text_line "commit ${hash}" "$lineno" "$row"
+  done < <(git log --format='COMMIT %H%n%B' "$range")
+}
+
+scan_env_body() {
+  local var_name=$1
+  local text=${!var_name-}
+  local lineno=0 row
+  # The whole body, including anything after the platform marker. A footer
+  # with an agent link fails this scan; dropping that tail hid other hits too.
+  while IFS= read -r row; do
+    lineno=$((lineno + 1))
+    scan_text_line "pr-body" "$lineno" "$row"
+  done < <(printf '%s\n' "$text")
+}
+
+if [[ "${1:-}" == "--cached" ]]; then
+  scan_cached_diff
+elif [[ "${1:-}" == "--commits" ]]; then
+  if [[ -z "${2:-}" ]]; then
+    echo "redaction scan: --commits needs a revision range" >&2
+    exit 2
+  fi
+  scan_commits "$2"
+elif [[ "${1:-}" == "--from-env" ]]; then
+  if [[ -z "${2:-}" ]]; then
+    echo "redaction scan: --from-env needs a variable name" >&2
+    exit 2
+  fi
+  scan_env_body "$2"
+elif [[ "$#" -gt 0 ]]; then
+  for file in "$@"; do
+    if is_skipped "$file"; then
+      continue
+    fi
+    scan_file "$file"
+  done
+else
+  while IFS= read -r -d '' file; do
+    if is_skipped "$file"; then
+      continue
+    fi
+    scan_file "$file"
+  done < <(git ls-files -z)
+fi
+
+if [[ ! -s "$hits_file" ]]; then
+  echo "redaction scan: ok"
+  exit 0
+fi
+
+sort -u "$hits_file"
+exit 1

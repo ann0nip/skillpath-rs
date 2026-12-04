@@ -97,6 +97,20 @@ The first command should list the commits for that decision. The second should s
 - **Commits:** `556acca`, `f7c02f7`, `4b20aea`, `4786f6c`, `2ffeb22`
 - **Looking back:** Too early to assess. No domain code follows this design yet.
 
+---
+
+### D5. Automated guards
+
+- **When:** day 1
+- **Area:** process
+- **Context:** History cannot be rewritten, so a leaked path, email, token, or a work log that drifts from its commits has to fail before it is pushed.
+- **Options considered:** A manual checklist before each push; CI jobs plus a pre-commit hook and a scripted session export.
+- **Choice:** CI gates, a redaction scan, a work log lint, and scripted session export. The hook runs the fast checks locally.
+- **Why:** A checklist is easy to skip. The scripts fail the commit and the PR when a guard breaks, and session files are redacted the same way every time.
+- **Agent's role:** The developer asked for these guards. The agent wrote the scripts, the workflow, the hook, and the export.
+- **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`
+- **Looking back:** Too early to assess.
+
 ## Anything else
 
 Optional: known limitations, shortcuts you took because of the five-day window, or what you'd build next.
@@ -108,3 +122,5 @@ Permanent history slips, left as committed:
 - Batch 1 commits have no Agent trailer.
 - An unanchored decision search also matches `b7adb99` for D3 and D4.
 - The commit on main that added the Claude Code review skill (`2c13339`) carries `Agent: Grok`, but Claude Code wrote it; kept as is because history is not rewritten.
+- `9bc9249` (pre-commit hook) implements D5 but has no `Decision: D5` trailer; kept as is.
+- Review-fix commits `32b8ef9` through `85fc26d` (10 commits) change D5's guards and carry no `Decision: D5` trailer. An earlier line about this was added in `fb1a264` and removed in `48acb8a`.

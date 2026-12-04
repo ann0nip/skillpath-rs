@@ -91,3 +91,9 @@ The skill graph validates all parent references at startup.
 ## Development
 
 See [AGENTS.md](./AGENTS.md) for contribution guidelines, git identity requirements, and decision log rules.
+
+Git hooks live in `.githooks`. Point Git at them once:
+
+```bash
+git config core.hooksPath .githooks
+```

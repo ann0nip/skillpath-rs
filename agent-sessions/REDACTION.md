@@ -1,0 +1,16 @@
+# Redaction placeholders
+
+| Placeholder | Replaces |
+| --- | --- |
+| `<path>` | The home directory, an absolute path under `/Users/` or `/home/`, a URL-encoded home path, or the same folders written with dashes |
+| `<email>` | Email addresses, including noreply addresses |
+| `<id>` | UUIDs (including after an underscore), Cursor session ids, GitHub node ids, and extra ids listed in `var/redact-extra.txt` |
+| `<secret>` | Token-shaped strings (`sk-` or `xai-` plus a long suffix, and `ghp_` / `gho_` / `ghs_` / `ghr_` / `ghu_` / `github_pat_` tokens) |
+| `<user>` | The runtime account name (also with `_` written as `-`), the short hostname, and any extra names listed in `var/redact-users.txt` |
+| `<link>` | A Cursor agent link: the agents URL and the bcId parameter |
+
+The absolute repo root becomes `.` before home paths are replaced, so a file inside the repo stays readable as `./src/main.rs`.
+
+Examples that must not survive an export: `/Users/<name>`, `/home/<name>`, and `test@example.com`.
+
+Review by eye before committing. The index of committed sessions is [INDEX.md](INDEX.md).

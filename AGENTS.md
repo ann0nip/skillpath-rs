@@ -10,7 +10,9 @@ Learning path service for the Proxify Agentic Engineering Hackathon "Go beyond y
 
 Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
 
-Do not touch `.claude/` and never create `CLAUDE.md`.
+The Cursor cloud agent does not touch `.claude/`. The developer and Claude Code own that directory. Never create `CLAUDE.md`.
+
+Shell scripts must stay compatible with macOS `/bin/bash` 3.2: no associative arrays, no `mapfile` / `readarray`, no `${var,,}`, no `|&`, and no negative array indexes.
 
 ## Conventions
 
@@ -51,6 +53,8 @@ A commit implementing multiple decisions gets one trailer line per decision.
 
 Commits that only fill in hashes carry no `Decision:` trailer and are not listed.
 
+A review-fix commit that changes a decision's code carries that decision's `Decision: Dn` trailer and cites the review item in its body, followed by a hash-fill commit.
+
 Check lists with the anchored search:
 
 ```bash
@@ -69,6 +73,8 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+Before pushing, run `scripts/check-redaction.sh` and `scripts/check-worklog.sh`. CI must be green before a PR is ready. Session logs go through `scripts/export-session.sh`; review the file by eye before committing it.
 
 ## Development Workflow
 

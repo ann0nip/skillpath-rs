@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fmt:
+    name: cargo fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fmt --check
+        run: cargo fmt --check
+
+  clippy:
+    name: cargo clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+  test:
+    name: cargo test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test
+        run: cargo test --locked
+
+  redaction:
+    name: redaction scan
+    runs-on: ubuntu-latest
+    steps:
+      # Full history: the commit-message scan reads origin/main..HEAD.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: redaction scan
+        run: scripts/check-redaction.sh
+      - name: commit messages and PR body
+        run: |
+          scripts/check-redaction.sh --commits origin/main..HEAD
+          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pr-body.md"
+          scripts/check-redaction.sh "$RUNNER_TEMP/pr-body.md"
+
+  worklog:
+    name: work log lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: work log lint
+        run: scripts/check-worklog.sh
+
+  session-export:
+    name: session export tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: session export tests
+        run: scripts/tests/run.sh
+
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+
+  macos-scripts:
+    name: macos bash 3.2 scripts
+    runs-on: macos-latest
+    steps:
+      # Full history: check-worklog.sh reads Decision trailers.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: bash 3.2 scripts
+        run: |
+          /bin/bash scripts/check-redaction.sh
+          /bin/bash scripts/check-worklog.sh
+          /bin/bash scripts/tests/run.sh

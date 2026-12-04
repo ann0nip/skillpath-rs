@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Local gate: formatting, redaction, and a staged secret scan when gitleaks is installed.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+cargo fmt --check
+# Staged content only. A dirty worktree line that is not staged does not block the commit.
+scripts/check-redaction.sh --cached
+
+if command -v gitleaks >/dev/null 2>&1; then
+  if gitleaks protect --help >/dev/null 2>&1; then
+    gitleaks protect --staged --redact
+  elif gitleaks git --help >/dev/null 2>&1; then
+    echo "notice: gitleaks protect is unavailable; using gitleaks git --staged" >&2
+    gitleaks git --staged --redact
+  else
+    echo "notice: gitleaks is installed but has no protect or git scanner; skipping" >&2
+  fi
+else
+  echo "notice: gitleaks is not installed; skipping gitleaks protect --staged" >&2
+fi

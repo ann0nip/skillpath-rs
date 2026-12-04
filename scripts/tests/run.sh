@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+# Prove the synthetic session fixture is redacted and stays valid JSONL.
+# Banned strings are built from pieces so this file does not trip the scan.
+# Output goes to a temp directory and never touches agent-sessions/.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+fixture="scripts/tests/session-sample.jsonl"
+work=$(mktemp)
+out_dir=$(mktemp -d)
+mkdir -p var
+extra_file="var/redact-extra.txt"
+users_file="var/redact-users.txt"
+clean=$(mktemp)
+clean_dir=$(mktemp -d)
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean"; rm -rf "$out_dir" "$clean_dir"' EXIT
+
+users_prefix='/Users/'
+home_prefix='/home/'
+fake='fakeuser'
+home_path="${home_prefix}${fake}"
+user_path="${users_prefix}${fake}"
+email_local='test@'
+email_domain='example.com'
+email="${email_local}${email_domain}"
+uuid_head='12345678-1234-1234-1234-'
+uuid_tail='123456789abc'
+uuid="${uuid_head}${uuid_tail}"
+bc_prefix='bc-'
+bc_hex='abcdef12'
+bc_rest='-3456-7890'
+session_id="${bc_prefix}${bc_hex}${bc_rest}"
+sk_prefix='sk-'
+sk_body='abcdefghijklmnopqrst'
+token="${sk_prefix}${sk_body}"
+gho_prefix='gho_'
+gho_body='abcdefghijklmnopqrst'
+gho_token="${gho_prefix}${gho_body}"
+node_mdq_prefix='MDQ6'
+node_mdq_body='VXNlcjAwMDAw'
+node_mdq="${node_mdq_prefix}${node_mdq_body}"
+node_ukg_prefix='U_kg'
+node_ukg_body='DOFakeNodeId'
+node_ukg="${node_ukg_prefix}${node_ukg_body}"
+extra_id='EXTRAID123456'
+enc_slash='%2F'
+enc_users="${enc_slash}Users${enc_slash}"
+enc_home="${enc_slash}home${enc_slash}"
+folder_users='-Users-'
+folder_home='-home-'
+account_name=$(id -un)
+account_dash=${account_name//_/-}
+host_name=$(hostname -s 2>/dev/null || hostname)
+repo_root=$(pwd -P)
+agents_host='cursor.com/'
+agents_path='agents/'
+agent_link="${agents_host}${agents_path}abc"
+bcid_name='bcId'
+bcid_key="${bcid_name}="
+bcid_value="${bcid_key}abc"
+dashed_head='first'
+dashed_tail='last'
+dashed_name="${dashed_head}-${dashed_tail}"
+
+printf '%s\n' "$extra_id" > "$extra_file"
+printf '%s\n' "$dashed_name" > "$users_file"
+
+python3 - "$fixture" "$work" "$token" "$account_name" "$account_dash" "$host_name" "$repo_root" "$extra_id" "$agent_link" "$bcid_value" "$dashed_name" <<'PY'
+import json
+import sys
+
+src, dst, token, account, account_dash, host, repo, extra, agent_link, bcid_value, dashed_name = sys.argv[1:]
+with open(src, encoding="utf-8", newline="\n") as handle:
+    raw = handle.read().split("\n")
+if raw and raw[-1] == "":
+    raw = raw[:-1]
+replacements = (
+    ("__ACCOUNT_DASH__", account_dash),
+    ("__ACCOUNT__", account),
+    ("__HOST__", host),
+    ("__REPO__", repo),
+    ("__EXTRA_ID__", extra),
+    ("__AGENT_LINK__", agent_link),
+    ("__BCID__", bcid_value),
+    ("__DASHED__", dashed_name),
+)
+lines = []
+for line in raw:
+    if not line.strip():
+        continue
+    for needle, value in replacements:
+        line = line.replace(needle, value)
+    lines.append(line)
+lines.append(json.dumps({"role": "tool", "content": "token " + token}, separators=(",", ":")))
+with open(dst, "w", encoding="utf-8", newline="\n") as handle:
+    handle.write("\n".join(lines) + "\n")
+PY
+
+export_args=(--tool cursor --batch 0 --input "$work" --out-dir "$out_dir")
+if ! command -v gitleaks >/dev/null 2>&1; then
+  export_args+=(--allow-no-gitleaks)
+fi
+"$BASH" scripts/export-session.sh "${export_args[@]}"
+
+produced=$(ls -1 "$out_dir")
+if [[ "$(printf '%s\n' "$produced" | wc -l)" -ne 1 ]]; then
+  echo "session export test: expected one output file" >&2
+  exit 1
+fi
+out="${out_dir}/${produced}"
+
+# A second run must add a suffix instead of overwriting.
+"$BASH" scripts/export-session.sh "${export_args[@]}"
+second=$(ls -1 "$out_dir" | wc -l)
+second=${second//[[:space:]]/}
+if [[ "$second" -ne 2 ]]; then
+  echo "session export test: a second export overwrote the first" >&2
+  exit 1
+fi
+
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  "$BASH" scripts/export-session.sh --tool cursor --batch setup --input "$work" --out-dir "$out_dir" --allow-no-gitleaks
+else
+  "$BASH" scripts/export-session.sh --tool cursor --batch setup --input "$work" --out-dir "$out_dir"
+fi
+if ! ls -1 "$out_dir" | grep -q 'batch-setup_cursor'; then
+  echo "session export test: setup batch name was rejected" >&2
+  exit 1
+fi
+if "$BASH" scripts/export-session.sh --tool cursor --batch '1ab' --input "$work" --out-dir "$out_dir"; then
+  echo "session export test: batch 1ab should have been rejected" >&2
+  exit 1
+fi
+
+encoded=$(printf '%s' "$repo_root" | sed 's/[^A-Za-z0-9]/-/g')
+if [[ "$encoded" == *'/'* || "$encoded" == *'.'* || "$encoded" == *'_'* ]]; then
+  echo "session export test: Claude folder encoding left a non-alphanumeric" >&2
+  exit 1
+fi
+
+python3 - "$out" "$home_path" "$user_path" "$email" "$uuid" "$session_id" "$token" \
+  "$gho_token" "$node_mdq" "$node_ukg" "$extra_id" "$enc_users" "$enc_home" \
+  "$folder_users" "$folder_home" "$account_name" "$account_dash" "$host_name" "$repo_root" \
+  "$agent_link" "$bcid_key" "$dashed_name" "$dashed_tail" <<'PY'
+import json
+import sys
+
+(
+    path, home_path, user_path, email, uuid, session_id, token,
+    gho_token, node_mdq, node_ukg, extra_id, enc_users, enc_home,
+    folder_users, folder_home, account, account_dash, host, repo,
+    agent_link, bcid_key, dashed_name, dashed_tail,
+) = sys.argv[1:]
+with open(path, encoding="utf-8", newline="\n") as handle:
+    text = handle.read()
+banned = [
+    (home_path, "home path"),
+    (user_path, "user path"),
+    (email, "email"),
+    (uuid, "uuid"),
+    (session_id, "session id"),
+    (token, "token"),
+    (gho_token, "gh token"),
+    (node_mdq, "node id"),
+    (node_ukg, "user node id"),
+    (extra_id, "extra id"),
+    (enc_users, "encoded users path"),
+    (enc_home, "encoded home path"),
+    (folder_users, "folder users path"),
+    (folder_home, "folder home path"),
+    (account, "account name"),
+    (account_dash, "dashed account name"),
+    (host, "hostname"),
+    (repo, "repo root"),
+    (agent_link, "agent link"),
+    (bcid_key, "agent link parameter"),
+    (dashed_name, "dashed account name"),
+    ("-<path>-" + dashed_tail + "-", "dashed account tail"),
+]
+for item, label in banned:
+    if item and item in text:
+        print("session export test: {0} was not replaced".format(label), file=sys.stderr)
+        sys.exit(1)
+for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "-<path>-", "-<path>-Documents-", "./src/main.rs"):
+    if placeholder not in text:
+        print("session export test: missing {0}".format(placeholder), file=sys.stderr)
+        sys.exit(1)
+parts = text.split("\n")
+if parts and parts[-1] == "":
+    parts.pop()
+saw_separator = False
+for line in parts:
+    obj = json.loads(line)
+    if ": " in line or ", " in line:
+        print("session export test: json was not compact", file=sys.stderr)
+        sys.exit(1)
+    content = obj.get("content", "")
+    if "\u2028" in content:
+        saw_separator = True
+if not saw_separator:
+    print("session export test: U+2028 line was split or dropped", file=sys.stderr)
+    sys.exit(1)
+print("session export test: ok")
+PY
+
+# Missing gitleaks fails closed unless the flag is passed, and leaves no file.
+bare_path="/usr/bin:/bin"
+fail_dir=$(mktemp -d)
+if PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$fail_dir"; then
+  echo "session export test: missing gitleaks should fail" >&2
+  rm -rf "$fail_dir"
+  exit 1
+fi
+if [[ -n "$(find "$fail_dir" -mindepth 1 -print)" ]]; then
+  echo "session export test: a failed export left a file behind" >&2
+  find "$fail_dir" >&2
+  rm -rf "$fail_dir"
+  exit 1
+fi
+rm -rf "$fail_dir"
+PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir" --allow-no-gitleaks >/dev/null
+
+# A session with nothing to redact must exit 0 and print a zero count.
+printf '%s\n' '{"role":"user","content":"hello"}' > "$clean"
+clean_cmd=("$BASH" scripts/export-session.sh --tool cursor --batch 3 --input "$clean" --out-dir "$clean_dir")
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  clean_cmd+=(--allow-no-gitleaks)
+fi
+clean_log=$("${clean_cmd[@]}")
+if [[ "$clean_log" != *"<secret>: 0"* || "$clean_log" != *"wrote="* ]]; then
+  echo "session export test: a clean session did not finish" >&2
+  printf '%s\n' "$clean_log" >&2
+  exit 1
+fi
+
+# diff.noprefix must not hide a staged home path. The scan forces a/ and b/ prefixes.
+noprefix_out=$(mktemp)
+noprefix_was=$(git config --local --get diff.noprefix || true)
+readme_bak=$(mktemp)
+cp README.md "$readme_bak"
+git config --local diff.noprefix true
+printf '\n%s\n' "${users_prefix}x" >> README.md
+git add README.md
+if "$BASH" scripts/check-redaction.sh --cached >"$noprefix_out"; then
+  noprefix_status=0
+else
+  noprefix_status=$?
+fi
+git restore --staged README.md
+cp "$readme_bak" README.md
+rm -f "$readme_bak"
+if [[ -n "$noprefix_was" ]]; then
+  git config --local diff.noprefix "$noprefix_was"
+else
+  git config --local --unset diff.noprefix || true
+fi
+if [[ "$noprefix_status" -eq 0 ]] || ! grep -q '^README.md:' "$noprefix_out"; then
+  echo "session export test: a staged home path passed with diff.noprefix=true" >&2
+  cat "$noprefix_out" >&2
+  rm -f "$noprefix_out"
+  exit 1
+fi
+rm -f "$noprefix_out"
