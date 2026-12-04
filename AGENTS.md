@@ -10,6 +10,8 @@ Learning path service for the Proxify Agentic Engineering Hackathon "Go beyond y
 
 Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
 
+Do not touch `.claude/` and never create `CLAUDE.md`.
+
 ## Conventions
 
 - **Language:** Rust only for core capabilities. Idiomatic Rust required: use `Result` and `thiserror` for errors, no `unwrap()` outside tests, follow clippy lints.
@@ -30,7 +32,7 @@ Verify every commit:
 git log --format='%h %an <%ae> | %cn <%ce>'
 ```
 
-Every commit message ends with a trailer that names the tool: `Agent: Cursor cloud agent`. Do not add Co-authored-by trailers.
+Every commit message ends with a trailer that names the tool: `Agent: Cursor cloud agent`.
 
 ## Decision Log Rules
 
@@ -75,4 +77,4 @@ No secrets in code, commits, or configuration. Future LLM API keys go in `.env` 
 
 - `src/skill_graph.rs`: Load and validate skills.json into typed graph
 - Future modules: profile storage, gap analyzer, path planner, progress tracker
-- PathPlanner will be a trait: deterministic impl now, LLM-backed impl with fallback later
+- No `PathPlanner` trait. Deterministic core (`gap`, `plan`, `blocks`, `PlanRevision`, one semantic `diff`) and the `Llm` advisor (Timeout/Retry/Breaker/Chaos, deterministic fallback) are specified in `docs/design/DESIGN_v2.md` §4, §6, and §7. `docs/design/DESIGN_v2.1.md` wins where it conflicts.
