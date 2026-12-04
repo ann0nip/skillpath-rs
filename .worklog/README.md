@@ -36,9 +36,9 @@ The first command should list the commits for that decision. The second should s
 | | |
 |---|---|
 | Stack you built in | Rust |
-| Interface (API, CLI, UI, other) | JSON REST API (axum) |
-| Coding agent(s) and model(s) | Cursor cloud agent, Claude Sonnet 4.5 |
-| LLM used in the agent feature | TBD (batch 5) |
+| Interface (API, CLI, UI, other) | Web UI (axum + askama + htmx) |
+| Coding agent(s) and model(s) | Cursor cloud agent (implementation); Claude Code (design and code review) |
+| LLM used in the agent feature | OpenAI-compatible client: xAI for the demo, local Ollama for manual testing, mock in tests |
 | Extensions built, if any | None |
 
 ## Decisions
@@ -52,7 +52,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Rust.
 - **Why:** Result+thiserror give typed, idiomatic error handling perfect for LLM failures. Clippy enforces idiomatic patterns judges require. Compiler catches agent mistakes early in unfamiliar territory. Trade-off: steeper learning curve, slower iteration, longer compile times vs Elixir's fast feedback.
 - **Agent's role:** Human brief: Rust over Elixir chosen by human on agent's recommendation. Agent set up project structure and implemented foundation.
-- **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`
+- **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`, `a469e08`
 - **Looking back:** Too early to assess. Foundation batch complete.
 
 ---
@@ -66,8 +66,36 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** axum + JSON file storage.
 - **Why:** axum integrates with tokio ecosystem (consistency), async-first matches Rust async patterns, middleware composition enables future auth/validation layers. JSON files defer database choice until domain model stabilizes (batch 2+). Trade-off: JSON file locks limit concurrency, but profile operations are low-volume in a learning hackathon service.
 - **Agent's role:** Agent proposed this stack, human accepted. Agent implemented server skeleton and health endpoint.
-- **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`
+- **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`, `a469e08`
 - **Looking back:** Too early to assess. JSON storage deferred to batch 2 when domain model is finalized.
+
+---
+
+### D3. Server-rendered UI supersedes the JSON API
+
+- **When:** day 1
+- **Area:** interface
+- **Context:** D2 started a JSON health endpoint. The demo has to show all five capabilities on screen. An API-only service still needs another client.
+- **Options considered:** JSON REST API only; a separate front-end; server-rendered askama templates with htmx in the same axum app.
+- **Choice:** Server-rendered askama + htmx UI. This supersedes the interface part of D2. JSON files remain the storage format.
+- **Why:** One Rust process renders the pages and the partial updates. No second codebase, and degraded mode can show badges in the same UI.
+- **Agent's role:** The design reviews picked this interface. The agent records the decision; the pages are not part of this change.
+- **Commits:** TBD
+- **Looking back:** Too early to assess. The UI is not built yet.
+
+---
+
+### D4. Two-round design review, kept in docs/design
+
+- **When:** day 1
+- **Area:** design
+- **Context:** The design was reviewed in two rounds by two agents, then closed. Versions run v1 → v2 → v2.1 and stay in `docs/design/`.
+- **Options considered:** Implement v1 as first written; fold the review into code without keeping the documents; adopt v2 plus the v2.1 delta.
+- **Choice:** Keep all three documents. v2 replaces v1, and the v2.1 delta wins wherever it conflicts with v2.
+- **Why:** Key outcomes: a deterministic core with the LLM as advisor, and the adaptive interview cut to stretch. The review stays in history because commits are never rewritten.
+- **Agent's role:** Two agents wrote the review. The developer closed the design. The implementing agent commits the files unchanged.
+- **Commits:** TBD
+- **Looking back:** Too early to assess. No domain code follows this design yet.
 
 ## Anything else
 
