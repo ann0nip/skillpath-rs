@@ -35,45 +35,39 @@ The first command should list the commits for that decision. The second should s
 
 | | |
 |---|---|
-| Stack you built in | |
-| Interface (API, CLI, UI, other) | |
-| Coding agent(s) and model(s) | |
-| LLM used in the agent feature | |
-| Extensions built, if any | |
+| Stack you built in | Rust |
+| Interface (API, CLI, UI, other) | JSON REST API (axum) |
+| Coding agent(s) and model(s) | Cursor cloud agent, Claude Sonnet 4.5 |
+| LLM used in the agent feature | TBD (batch 5) |
+| Extensions built, if any | None |
 
 ## Decisions
 
-Copy the block below once per decision.
+### D1. Rust over Elixir
 
-### D1. Title of the decision
-
-- **When:** day 1, 2, 3, 4 or 5
-- **Area:** for example architecture, data, testing, tooling, interface, agent setup
-- **Context:** what problem or question you faced
-- **Options considered:** the alternatives you weighed, at least two
-- **Choice:** what you went with
-- **Why:** the reasons, including trade-offs you accepted
-- **Agent's role:** what you asked your coding agent to do here, and where you steered, corrected or overruled it
-- **Commits:** short hashes of the commits tagged `Decision: D1`, filled in as you go
-- **Looking back:** would you decide the same way? What would you change with more time?
+- **When:** day 1
+- **Area:** stack choice
+- **Context:** Challenge required learning a stack far from home stack (TypeScript). Agent recommended both Rust and Elixir as FAR tier options. Need idiomatic code for judges, robust LLM failure handling for capability 5, and compiler help catching agent mistakes.
+- **Options considered:** Rust (systems language, strong typing, Result types, clippy/rustfmt for idiomatic code); Elixir (functional, OTP for resilience, pattern matching).
+- **Choice:** Rust.
+- **Why:** Result+thiserror give typed, idiomatic error handling perfect for LLM failures. Clippy enforces idiomatic patterns judges require. Compiler catches agent mistakes early in unfamiliar territory. Trade-off: steeper learning curve, slower iteration, longer compile times vs Elixir's fast feedback.
+- **Agent's role:** Human brief: Rust over Elixir chosen by human on agent's recommendation. Agent set up project structure and implemented foundation.
+- **Commits:** TBD
+- **Looking back:** TBD after implementation
 
 ---
 
-### Example
-
-*Delete this example before you submit.*
-
-### D1. Use one shared formatter config instead of editor defaults
+### D2. Axum + JSON file storage for foundation
 
 - **When:** day 1
-- **Area:** tooling
-- **Context:** files written by the agent and by me were formatted differently, which made diffs noisy.
-- **Options considered:** rely on editor defaults; add a formatter with a config file in the repo.
-- **Choice:** a formatter with a config file, run before every commit.
-- **Why:** clean diffs make the agent's changes easier to review. Trade-off: one extra setup step.
-- **Agent's role:** I asked the agent to add the config and reformat the repo, then checked that only whitespace changed.
-- **Commits:** `a1b2c3d`, `e4f5a6b`
-- **Looking back:** same choice. I'd set it up before the first commit next time.
+- **Area:** architecture
+- **Context:** Foundation batch needs HTTP server and profile persistence. Future batches add domain logic. Keep dependencies minimal while enabling incremental growth.
+- **Options considered:** axum (tokio-native, composable); actix-web (mature, fastest benchmarks); JSON files (zero setup); SQLite (structured queries, concurrent access).
+- **Choice:** axum + JSON file storage.
+- **Why:** axum integrates with tokio ecosystem (consistency), async-first matches Rust async patterns, middleware composition enables future auth/validation layers. JSON files defer database choice until domain model stabilizes (batch 2+). Trade-off: JSON file locks limit concurrency, but profile operations are low-volume in a learning hackathon service.
+- **Agent's role:** Agent proposed this stack, human accepted. Agent implemented server skeleton and health endpoint.
+- **Commits:** TBD
+- **Looking back:** TBD
 
 ## Anything else
 
