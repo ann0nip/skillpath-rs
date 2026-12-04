@@ -97,6 +97,10 @@ extra_ids_file=""
 if [[ -f var/redact-extra.txt ]]; then
   extra_ids_file="var/redact-extra.txt"
 fi
+extra_users_file=""
+if [[ -f var/redact-users.txt ]]; then
+  extra_users_file="var/redact-users.txt"
+fi
 
 INPUT_PATH="$input" \
 OUTPUT_PATH="$out" \
@@ -106,6 +110,7 @@ ACCOUNT_NAME="$account_name" \
 ACCOUNT_DASH="$account_dash" \
 HOST_NAME="$host_name" \
 EXTRA_IDS_FILE="$extra_ids_file" \
+EXTRA_USERS_FILE="$extra_users_file" \
 python3 - <<'PY'
 import json
 import os
@@ -130,6 +135,15 @@ if extra_path:
                 extra_ids.append(line)
 extra_ids.sort(key=len, reverse=True)
 
+extra_users = []
+users_path = os.environ.get("EXTRA_USERS_FILE", "")
+if users_path:
+    with open(users_path, encoding="utf-8") as handle:
+        for raw in handle.read().split("\n"):
+            line = raw.strip()
+            if line and not line.startswith("#"):
+                extra_users.append(line)
+
 secret_re = re.compile(
     r"(?:(?<![A-Za-z0-9])(?:sk-|xai-)[A-Za-z0-9_\-]{20,}"
     r"|(?<![A-Za-z0-9])gh[opsru]_[A-Za-z0-9]{20,}"
@@ -144,7 +158,14 @@ uuid_re = re.compile(
 node_re = re.compile(r"MDQ6[A-Za-z0-9+/]{8,}={0,2}|U_kg[A-Za-z0-9_\-]{8,}")
 enc_re = re.compile(r"%2[Ff](?:Users|home)%2[Ff][A-Za-z0-9][^\s]*")
 path_re = re.compile(r"/(?:Users|home)/[A-Za-z0-9][^\s]*")
-folder_re = re.compile(r"-(?:Users|home)-[A-Za-z0-9._]+-")
+# One dashed segment, or the account name after it has already become <user>.
+folder_re = re.compile(r"-(?:Users|home)-(?:[A-Za-z0-9._]+|<user>)-")
+agents_marker = "cursor.com/" + "agents/"
+bcid_marker = "bc" + "Id="
+link_re = re.compile(
+    r"(?:https?://)?\S*" + re.escape(agents_marker) + r"\S*"
+    + r"|" + re.escape(bcid_marker) + r"\S*"
+)
 
 
 def replace_user(text, needle):
@@ -154,6 +175,7 @@ def replace_user(text, needle):
 
 
 def redact_text(text):
+    text = link_re.sub("<link>", text)
     text = secret_re.sub("<secret>", text)
     text = email_re.sub("<email>", text)
     text = bc_re.sub("<id>", text)
@@ -169,14 +191,20 @@ def redact_text(text):
     text = path_re.sub("<path>", text)
     if home and home not in ("/", "") and home != repo:
         text = re.sub(re.escape(home) + r"(?:/[^\s]*)?", "<path>", text)
-    text = folder_re.sub("-<path>-", text)
+    # Account names first, so a dashed name is still whole when the folder
+    # rule runs. The folder rule otherwise stops at the first dash and leaves
+    # the rest of the name.
     needles = []
     for needle in (account, account_dash, host):
+        if needle and needle not in needles:
+            needles.append(needle)
+    for needle in extra_users:
         if needle and needle not in needles:
             needles.append(needle)
     needles.sort(key=len, reverse=True)
     for needle in needles:
         text = replace_user(text, needle)
+    text = folder_re.sub("-<path>-", text)
     return text
 
 
@@ -270,7 +298,8 @@ fi
 count_placeholder() {
   local placeholder=$1
   local n
-  n=$(grep -o -F -- "$placeholder" "$out" | wc -l)
+  # grep -o exits 1 when the placeholder is absent. A clean session has none.
+  n=$({ grep -o -F -- "$placeholder" "$out" || true; } | wc -l)
   n=${n//[[:space:]]/}
   printf '%s: %s\n' "$placeholder" "$n"
 }
@@ -280,4 +309,5 @@ count_placeholder "<email>"
 count_placeholder "<id>"
 count_placeholder "<secret>"
 count_placeholder "<user>"
+count_placeholder "<link>"
 echo "wrote=${out}"

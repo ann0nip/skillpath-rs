@@ -6,7 +6,8 @@
 | `<email>` | Email addresses, including noreply addresses |
 | `<id>` | UUIDs (including after an underscore), Cursor session ids, GitHub node ids, and extra ids listed in `var/redact-extra.txt` |
 | `<secret>` | Token-shaped strings (`sk-` or `xai-` plus a long suffix, and `ghp_` / `gho_` / `ghs_` / `ghr_` / `ghu_` / `github_pat_` tokens) |
-| `<user>` | The runtime account name (also with `_` written as `-`) and the short hostname |
+| `<user>` | The runtime account name (also with `_` written as `-`), the short hostname, and any extra names listed in `var/redact-users.txt` |
+| `<link>` | A Cursor agent link: the agents URL and the bcId parameter |
 
 The absolute repo root becomes `.` before home paths are replaced, so a file inside the repo stays readable as `./src/main.rs`.
 

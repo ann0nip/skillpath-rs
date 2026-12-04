@@ -11,7 +11,10 @@ work=$(mktemp)
 out_dir=$(mktemp -d)
 mkdir -p var
 extra_file="var/redact-extra.txt"
-trap 'rm -f "$work" "$extra_file"; rm -rf "$out_dir"' EXIT
+users_file="var/redact-users.txt"
+clean=$(mktemp)
+clean_dir=$(mktemp -d)
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean"; rm -rf "$out_dir" "$clean_dir"' EXIT
 
 users_prefix='/Users/'
 home_prefix='/home/'
@@ -50,14 +53,23 @@ account_name=$(id -un)
 account_dash=${account_name//_/-}
 host_name=$(hostname -s 2>/dev/null || hostname)
 repo_root=$(pwd -P)
+agents_host='cursor.com/'
+agents_path='agents/'
+agent_link="${agents_host}${agents_path}abc"
+bcid_name='bcId'
+bcid_key="${bcid_name}="
+bcid_value="${bcid_key}abc"
+dashed_name='first-last'
+dashed_tail='last'
 
 printf '%s\n' "$extra_id" > "$extra_file"
+printf '%s\n' "$dashed_name" > "$users_file"
 
-python3 - "$fixture" "$work" "$token" "$account_name" "$account_dash" "$host_name" "$repo_root" "$extra_id" <<'PY'
+python3 - "$fixture" "$work" "$token" "$account_name" "$account_dash" "$host_name" "$repo_root" "$extra_id" "$agent_link" "$bcid_value" "$dashed_name" <<'PY'
 import json
 import sys
 
-src, dst, token, account, account_dash, host, repo, extra = sys.argv[1:]
+src, dst, token, account, account_dash, host, repo, extra, agent_link, bcid_value, dashed_name = sys.argv[1:]
 with open(src, encoding="utf-8", newline="\n") as handle:
     raw = handle.read().split("\n")
 if raw and raw[-1] == "":
@@ -77,6 +89,11 @@ for line in raw:
         line = line.replace(needle, value)
     lines.append(line)
 lines.append(json.dumps({"role": "tool", "content": "token " + token}, separators=(",", ":")))
+lines.append(json.dumps({"role": "user", "content": "see " + agent_link + " and " + bcid_value}, separators=(",", ":")))
+lines.append(json.dumps(
+    {"role": "user", "content": "project -Users-" + dashed_name + "-Documents"},
+    separators=(",", ":"),
+))
 with open(dst, "w", encoding="utf-8", newline="\n") as handle:
     handle.write("\n".join(lines) + "\n")
 PY
@@ -125,7 +142,8 @@ fi
 
 python3 - "$out" "$home_path" "$user_path" "$email" "$uuid" "$session_id" "$token" \
   "$gho_token" "$node_mdq" "$node_ukg" "$extra_id" "$enc_users" "$enc_home" \
-  "$folder_users" "$folder_home" "$account_name" "$account_dash" "$host_name" "$repo_root" <<'PY'
+  "$folder_users" "$folder_home" "$account_name" "$account_dash" "$host_name" "$repo_root" \
+  "$agent_link" "$bcid_key" "$dashed_name" "$dashed_tail" <<'PY'
 import json
 import sys
 
@@ -133,6 +151,7 @@ import sys
     path, home_path, user_path, email, uuid, session_id, token,
     gho_token, node_mdq, node_ukg, extra_id, enc_users, enc_home,
     folder_users, folder_home, account, account_dash, host, repo,
+    agent_link, bcid_key, dashed_name, dashed_tail,
 ) = sys.argv[1:]
 with open(path, encoding="utf-8", newline="\n") as handle:
     text = handle.read()
@@ -155,12 +174,16 @@ banned = [
     (account_dash, "dashed account name"),
     (host, "hostname"),
     (repo, "repo root"),
+    (agent_link, "agent link"),
+    (bcid_key, "agent link parameter"),
+    (dashed_name, "dashed account name"),
+    ("-<path>-" + dashed_tail + "-", "dashed account tail"),
 ]
 for item, label in banned:
     if item and item in text:
         print("session export test: {0} was not replaced".format(label), file=sys.stderr)
         sys.exit(1)
-for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "-<path>-", "./src/main.rs"):
+for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "-<path>-", "-<path>-Documents", "./src/main.rs"):
     if placeholder not in text:
         print("session export test: missing {0}".format(placeholder), file=sys.stderr)
         sys.exit(1)
@@ -189,3 +212,16 @@ if PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 -
   exit 1
 fi
 PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir" --allow-no-gitleaks >/dev/null
+
+# A session with nothing to redact must exit 0 and print a zero count.
+printf '%s\n' '{"role":"user","content":"hello"}' > "$clean"
+clean_cmd=("$BASH" scripts/export-session.sh --tool cursor --batch 3 --input "$clean" --out-dir "$clean_dir")
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  clean_cmd+=(--allow-no-gitleaks)
+fi
+clean_log=$("${clean_cmd[@]}")
+if [[ "$clean_log" != *"<secret>: 0"* || "$clean_log" != *"wrote="* ]]; then
+  echo "session export test: a clean session did not finish" >&2
+  printf '%s\n' "$clean_log" >&2
+  exit 1
+fi
