@@ -8,3 +8,5 @@
 {"role":"user","content":"token gho_abcdefghijklmnopqrst"}
 {"role":"user","content":"edit __REPO__/src/main.rs"}
 {"role":"user","content":"line sep   inside"}
+{"role":"user","content":"see __AGENT_LINK__ and __BCID__"}
+{"role":"user","content":"project -Users-__DASHED__-Documents-notes"}

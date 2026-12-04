@@ -162,7 +162,7 @@ scan_cached_diff() {
     text=${row:1}
     scan_text_line "$file" "$lineno" "$text"
     lineno=$((lineno + 1))
-  done < <(git diff --cached --unified=0 --no-color --src-prefix=a/ --dst-prefix=b/)
+  done < <(git diff --cached --unified=0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/)
 }
 
 scan_commits() {

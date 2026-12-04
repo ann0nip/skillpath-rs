@@ -59,8 +59,9 @@ agent_link="${agents_host}${agents_path}abc"
 bcid_name='bcId'
 bcid_key="${bcid_name}="
 bcid_value="${bcid_key}abc"
-dashed_name='first-last'
+dashed_head='first'
 dashed_tail='last'
+dashed_name="${dashed_head}-${dashed_tail}"
 
 printf '%s\n' "$extra_id" > "$extra_file"
 printf '%s\n' "$dashed_name" > "$users_file"
@@ -80,6 +81,9 @@ replacements = (
     ("__HOST__", host),
     ("__REPO__", repo),
     ("__EXTRA_ID__", extra),
+    ("__AGENT_LINK__", agent_link),
+    ("__BCID__", bcid_value),
+    ("__DASHED__", dashed_name),
 )
 lines = []
 for line in raw:
@@ -89,11 +93,6 @@ for line in raw:
         line = line.replace(needle, value)
     lines.append(line)
 lines.append(json.dumps({"role": "tool", "content": "token " + token}, separators=(",", ":")))
-lines.append(json.dumps({"role": "user", "content": "see " + agent_link + " and " + bcid_value}, separators=(",", ":")))
-lines.append(json.dumps(
-    {"role": "user", "content": "project -Users-" + dashed_name + "-Documents"},
-    separators=(",", ":"),
-))
 with open(dst, "w", encoding="utf-8", newline="\n") as handle:
     handle.write("\n".join(lines) + "\n")
 PY
@@ -183,7 +182,7 @@ for item, label in banned:
     if item and item in text:
         print("session export test: {0} was not replaced".format(label), file=sys.stderr)
         sys.exit(1)
-for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "-<path>-", "-<path>-Documents", "./src/main.rs"):
+for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "-<path>-", "-<path>-Documents-", "./src/main.rs"):
     if placeholder not in text:
         print("session export test: missing {0}".format(placeholder), file=sys.stderr)
         sys.exit(1)
@@ -225,3 +224,32 @@ if [[ "$clean_log" != *"<secret>: 0"* || "$clean_log" != *"wrote="* ]]; then
   printf '%s\n' "$clean_log" >&2
   exit 1
 fi
+
+# diff.noprefix must not hide a staged home path. The scan forces a/ and b/ prefixes.
+noprefix_out=$(mktemp)
+noprefix_was=$(git config --local --get diff.noprefix || true)
+readme_bak=$(mktemp)
+cp README.md "$readme_bak"
+git config --local diff.noprefix true
+printf '\n%s\n' "${users_prefix}x" >> README.md
+git add README.md
+if "$BASH" scripts/check-redaction.sh --cached >"$noprefix_out"; then
+  noprefix_status=0
+else
+  noprefix_status=$?
+fi
+git restore --staged README.md
+cp "$readme_bak" README.md
+rm -f "$readme_bak"
+if [[ -n "$noprefix_was" ]]; then
+  git config --local diff.noprefix "$noprefix_was"
+else
+  git config --local --unset diff.noprefix || true
+fi
+if [[ "$noprefix_status" -eq 0 ]] || ! grep -q '^README.md:' "$noprefix_out"; then
+  echo "session export test: a staged home path passed with diff.noprefix=true" >&2
+  cat "$noprefix_out" >&2
+  rm -f "$noprefix_out"
+  exit 1
+fi
+rm -f "$noprefix_out"
