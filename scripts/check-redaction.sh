@@ -154,13 +154,15 @@ scan_cached_diff() {
       lineno=${lineno%%[!0-9]*}
       continue
     fi
-    if [[ -z "$file" || "$row" != "+"* || "$row" == "+++"* ]]; then
+    # A file line that starts with ++ is "+++..." in the diff. Only the
+    # "+++ b/" header was skipped above, so this line is still content.
+    if [[ -z "$file" || "$row" != "+"* ]]; then
       continue
     fi
     text=${row:1}
     scan_text_line "$file" "$lineno" "$text"
     lineno=$((lineno + 1))
-  done < <(git diff --cached --unified=0 --no-color)
+  done < <(git diff --cached --unified=0 --no-color --src-prefix=a/ --dst-prefix=b/)
 }
 
 scan_commits() {
@@ -184,18 +186,9 @@ scan_commits() {
 scan_env_body() {
   local var_name=$1
   local text=${!var_name-}
-  local end_marker begin_marker lineno=0 row
-  end_marker='<!-- CURSOR_AGENT_PR_BODY_END -->'
-  begin_marker='<!-- CURSOR_AGENT_PR_BODY_BEGIN -->'
-  # The platform appends its own block after the end marker (agent links
-  # included) and puts that block back on every body update. Scan the author
-  # text. A link in that text still fails.
-  if [[ "$text" == *"$end_marker"* ]]; then
-    text=${text%%"$end_marker"*}
-  fi
-  if [[ "$text" == *"$begin_marker"* ]]; then
-    text=${text#*"$begin_marker"}
-  fi
+  local lineno=0 row
+  # The whole body, including anything after the platform marker. A footer
+  # with an agent link fails this scan; dropping that tail hid other hits too.
   while IFS= read -r row; do
     lineno=$((lineno + 1))
     scan_text_line "pr-body" "$lineno" "$row"
