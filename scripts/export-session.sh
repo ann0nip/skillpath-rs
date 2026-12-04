@@ -83,12 +83,9 @@ fi
 
 day=$(date -u +%Y-%m-%d)
 mkdir -p "$out_dir"
-out="${out_dir}/${day}_batch-${batch}_${tool}.jsonl"
-suffix=2
-while [[ -e "$out" ]]; do
-  out="${out_dir}/${day}_batch-${batch}_${tool}_${suffix}.jsonl"
-  suffix=$((suffix + 1))
-done
+# The final name is chosen only after the checks pass, so a failure leaves nothing.
+out=$(mktemp "${out_dir}/.export.XXXXXX")
+trap 'rm -f "$out"' EXIT
 
 account_name=$(id -un)
 account_dash=${account_name//_/-}
@@ -294,6 +291,16 @@ else
   echo "export-session: gitleaks is not installed" >&2
   exit 1
 fi
+
+final="${out_dir}/${day}_batch-${batch}_${tool}.jsonl"
+suffix=2
+while [[ -e "$final" ]]; do
+  final="${out_dir}/${day}_batch-${batch}_${tool}_${suffix}.jsonl"
+  suffix=$((suffix + 1))
+done
+mv "$out" "$final"
+trap - EXIT
+out="$final"
 
 count_placeholder() {
   local placeholder=$1

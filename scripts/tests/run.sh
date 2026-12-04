@@ -204,12 +204,21 @@ if not saw_separator:
 print("session export test: ok")
 PY
 
-# Missing gitleaks fails closed unless the flag is passed.
+# Missing gitleaks fails closed unless the flag is passed, and leaves no file.
 bare_path="/usr/bin:/bin"
-if PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir"; then
+fail_dir=$(mktemp -d)
+if PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$fail_dir"; then
   echo "session export test: missing gitleaks should fail" >&2
+  rm -rf "$fail_dir"
   exit 1
 fi
+if [[ -n "$(find "$fail_dir" -mindepth 1 -print)" ]]; then
+  echo "session export test: a failed export left a file behind" >&2
+  find "$fail_dir" >&2
+  rm -rf "$fail_dir"
+  exit 1
+fi
+rm -rf "$fail_dir"
 PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir" --allow-no-gitleaks >/dev/null
 
 # A session with nothing to redact must exit 0 and print a zero count.
