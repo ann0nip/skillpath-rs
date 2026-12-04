@@ -80,7 +80,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Server-rendered askama + htmx UI. This supersedes the interface part of D2. JSON files remain the storage format.
 - **Why:** One Rust process renders the pages and the partial updates. No second codebase, and degraded mode can show badges in the same UI.
 - **Agent's role:** The design reviews picked this interface. The agent records the decision; the pages are not part of this change.
-- **Commits:** TBD
+- **Commits:** `4786f6c`
 - **Looking back:** Too early to assess. The UI is not built yet.
 
 ---
@@ -94,7 +94,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Keep all three documents. v2 replaces v1, and the v2.1 delta wins wherever it conflicts with v2.
 - **Why:** Key outcomes: a deterministic core with the LLM as advisor, and the adaptive interview cut to stretch. The review stays in history because commits are never rewritten.
 - **Agent's role:** Two agents wrote the review. The developer closed the design. The implementing agent commits the files unchanged.
-- **Commits:** TBD
+- **Commits:** `556acca`, `f7c02f7`, `4b20aea`, `4786f6c`
 - **Looking back:** Too early to assess. No domain code follows this design yet.
 
 ## Anything else
