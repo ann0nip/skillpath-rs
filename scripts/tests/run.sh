@@ -14,7 +14,11 @@ extra_file="var/redact-extra.txt"
 users_file="var/redact-users.txt"
 clean=$(mktemp)
 clean_dir=$(mktemp -d)
-trap 'rm -f "$work" "$extra_file" "$users_file" "$clean"; rm -rf "$out_dir" "$clean_dir"' EXIT
+betas_input=$(mktemp)
+betas_dir=$(mktemp -d)
+keyed_input=$(mktemp)
+keyed_dir=$(mktemp -d)
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir"' EXIT
 
 users_prefix='/Users/'
 home_prefix='/home/'
@@ -232,6 +236,50 @@ if [[ "$clean_log" != *"<secret>: 0"* || "$clean_log" != *"wrote="* ]]; then
   echo "session export test: a clean session did not finish" >&2
   printf '%s\n' "$clean_log" >&2
   exit 1
+fi
+
+# Claude transcripts log the request beta flags as an array of dated names. The
+# default rules read the name after a flag such as oauth-2025-04-20 as a key.
+# .gitleaks.toml drops only that match: the list exports clean, and a fake key
+# on the same line still fails the export. Both checks need gitleaks.
+if command -v gitleaks >/dev/null 2>&1; then
+  betas_json='"betas":["claude-code-20250219","oauth-2025-04-20","juniper-cobalt-2025-07-21","other-feature-2025-02-20"]'
+  printf '{"type":"request","params":{%s}}\n' "$betas_json" > "$betas_input"
+  # Without the repo config the line must be a hit, or the export check proves nothing.
+  if env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML gitleaks dir "$betas_input" --no-banner >/dev/null 2>&1; then
+    default_status=0
+  else
+    default_status=$?
+  fi
+  if [[ "$default_status" -ne 1 ]]; then
+    echo "session export test: the default gitleaks rules did not flag the beta-flag line (exit ${default_status})" >&2
+    exit 1
+  fi
+  if ! betas_log=$("$BASH" scripts/export-session.sh --tool claude --batch 7 --input "$betas_input" --out-dir "$betas_dir" 2>&1) \
+    || [[ "$betas_log" != *"wrote="* ]]; then
+    echo "session export test: the beta-flag list did not export clean" >&2
+    printf '%s\n' "$betas_log" >&2
+    exit 1
+  fi
+
+  gk1='Zq7Lx2Rv'
+  gk2='9Tn4Wb6K'
+  gk3='c8Hm3Pd5'
+  gk4='Fs1Gy0Ja'
+  printf '{"type":"request","params":{%s},"note":"api_key = %s%s%s%s"}\n' "$betas_json" "$gk1" "$gk2" "$gk3" "$gk4" > "$keyed_input"
+  if keyed_log=$("$BASH" scripts/export-session.sh --tool claude --batch 7 --input "$keyed_input" --out-dir "$keyed_dir" 2>&1); then
+    echo "session export test: a generic API key next to the beta flags was exported" >&2
+    exit 1
+  fi
+  # The redaction scan passes first, so the exit comes from gitleaks.
+  if [[ "$keyed_log" != *"redaction scan: ok"* || -n "$(find "$keyed_dir" -mindepth 1 -print)" ]]; then
+    echo "session export test: the fake key did not fail at gitleaks, or a file was left behind" >&2
+    printf '%s\n' "$keyed_log" >&2
+    exit 1
+  fi
+  echo "session export test: beta-flag allowlist ok"
+else
+  echo "notice: gitleaks is not installed; skipping the beta-flag allowlist tests" >&2
 fi
 
 # diff.noprefix must not hide a staged home path. The scan forces a/ and b/ prefixes.

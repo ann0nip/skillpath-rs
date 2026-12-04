@@ -276,11 +276,14 @@ PY
 
 "$BASH" scripts/check-redaction.sh "$out"
 
+# The repo config is the default rules plus the beta-flag allowlist. gitleaks
+# looks for .gitleaks.toml next to the scanned file, not here, so pass it.
+gitleaks_config=".gitleaks.toml"
 if command -v gitleaks >/dev/null 2>&1; then
   if gitleaks dir --help >/dev/null 2>&1; then
-    gitleaks dir "$out" --redact
+    gitleaks dir "$out" --redact --config "$gitleaks_config"
   elif gitleaks detect --help >/dev/null 2>&1; then
-    gitleaks detect --no-git --source "$out" --redact
+    gitleaks detect --no-git --source "$out" --redact --config "$gitleaks_config"
   else
     echo "export-session: gitleaks has no dir or detect scanner" >&2
     exit 1
