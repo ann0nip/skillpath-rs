@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Scan tracked files for home paths, emails, Cursor session ids, and token-shaped
 # strings. Prints file:line for each hit and never prints the match itself.
-# Cargo.lock is skipped. The allow-list is only the session-export fixture and
-# the two docs that show placeholder examples.
+# Cargo.lock is skipped. The only allow-listed content file is the synthetic
+# session fixture. Docs use /Users/<name> and example.com / example.org.
 # Bash 3.2: hits are a plain list, not an associative array.
 set -euo pipefail
 
@@ -17,21 +17,22 @@ xai_prefix='xai-'
 ghp_prefix='ghp_'
 pat_prefix='github_pat_'
 noreply_suffix='@users.noreply.github.com'
+example_com='@example.com'
+example_org='@example.org'
 
 home_pattern="${users_prefix}[A-Za-z0-9]|${home_prefix}[A-Za-z0-9]"
 session_pattern="${bc_prefix}[0-9a-fA-F]{8}-"
 token_pattern="(^|[^A-Za-z0-9])(${sk_prefix}|${xai_prefix})[A-Za-z0-9_-]{20,}|(^|[^A-Za-z0-9])${ghp_prefix}[A-Za-z0-9]{20,}|(^|[^A-Za-z0-9])${pat_prefix}[A-Za-z0-9_]{20,}"
 email_pattern='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
 
+# Keep this list small. Docs are not skipped: their examples are written so the
+# patterns do not match. Only the synthetic fixture holds real-looking samples.
 is_skipped() {
   case "$1" in
     Cargo.lock)
       return 0
       ;;
-    scripts/tests | scripts/tests/*)
-      return 0
-      ;;
-    agent-sessions/README.md | agent-sessions/REDACTION.md)
+    scripts/tests/session-sample.jsonl)
       return 0
       ;;
     *)
@@ -77,7 +78,7 @@ scan_emails() {
       if [[ "$addr" == *"$noreply_suffix" ]]; then
         allowed=1
       fi
-      if [[ "$addr" == "<email>" ]]; then
+      if [[ "$addr" == *"$example_com" || "$addr" == *"$example_org" ]]; then
         allowed=1
       fi
       if [[ "$allowed" -eq 0 ]]; then
