@@ -14,14 +14,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   fmt:
     name: cargo fmt
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.85.0
         with:
           components: rustfmt, clippy
@@ -34,8 +36,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.85.0
         with:
           components: rustfmt, clippy
@@ -48,8 +48,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.85.0
         with:
           components: rustfmt, clippy
@@ -61,6 +59,7 @@ jobs:
     name: redaction scan
     runs-on: ubuntu-latest
     steps:
+      # Full history: the commit-message scan reads origin/main..HEAD.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -88,8 +87,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - name: session export tests
         run: scripts/tests/run.sh
 
@@ -111,6 +108,7 @@ jobs:
     name: macos bash 3.2 scripts
     runs-on: macos-latest
     steps:
+      # Full history: check-worklog.sh reads Decision trailers.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
