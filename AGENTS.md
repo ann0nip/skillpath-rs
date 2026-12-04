@@ -1,0 +1,100 @@
+# Agent Instructions
+
+## Project
+
+Learning path service for the Proxify Agentic Engineering Hackathon "Go beyond your stack" challenge. Takes a developer's current skills and goal, returns a step-by-step learning path.
+
+**Stack:** Rust (all 5 core capabilities MUST be implemented in idiomatic Rust)
+
+**Current status:** Foundation batch complete. Capabilities 1-3 (profile, gap analysis, learning path) and capabilities 4-5 (progress tracking, agent feature) are implemented in future batches.
+
+Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
+
+Do not touch `.claude/` and never create `CLAUDE.md`.
+
+## Conventions
+
+- **Language:** Rust only for core capabilities. Idiomatic Rust: `Result` and `thiserror` for domain errors. `anyhow` only in `main`. No `unwrap` or `expect` outside tests and startup validation. Follow clippy lints.
+- **Style:** Run `cargo fmt` before every commit. All code must pass `cargo clippy --all-targets -- -D warnings`.
+- **Testing:** Unit tests in module files. Integration tests in `tests/`. All tests must pass: `cargo test`.
+- **Dependencies:** Keep minimal. Current: axum, serde, tokio, thiserror, tracing.
+
+## Git Identity (MANDATORY)
+
+Every commit MUST have the developer as both author and committer.
+Use the name and noreply address already on this branch. Copy them from `git log`.
+Never write that address into a file.
+
+Set both before the first commit.
+
+Verify every commit:
+```bash
+git log --format='%h %an <%ae> | %cn <%ce>'
+```
+
+`Agent: Cursor cloud agent` goes in the final trailer block. The `Agent:` value names the tool that actually wrote the change (e.g. `Agent: Claude Code`, `Agent: Cursor cloud agent`). A platform-added `Co-authored-by` may follow it. Never amend. Fix mistakes with new commits.
+
+## Decision Log Rules
+
+From `.worklog/README.md`:
+
+1. **Give each decision an ID:** D1, D2, D3... in order
+2. **Log it when you make it:** A decision's worklog entry lands in the same commit as, or before, the first commit carrying its trailer.
+3. **Tag every commit** that carries out the decision with a trailer:
+   ```
+   Add skill graph validation
+
+   Decision: D2
+   ```
+
+A commit implementing multiple decisions gets one trailer line per decision.
+
+Commits that only fill in hashes carry no `Decision:` trailer and are not listed.
+
+Check lists with the anchored search:
+
+```bash
+git log --grep="Decision: Dn$" --format=%h
+```
+
+A `Commits:` correction says what changed and why in its own commit message. Decision text is never edited, except `Looking back`, which is filled in later per the starter template.
+
+Don't squash, rebase, or force-push history. Never amend.
+
+## Verification Commands
+
+Before every commit:
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Development Workflow
+
+1. Work on the batch branch.
+2. Make small, frequent commits with clear messages
+3. Each decision-carrying commit includes a `Decision: Dn` trailer, before the `Agent:` trailer
+4. Push to branch (never to main): `git push -u origin <branch-name>`
+5. Open PR to main. No links to agent sessions in PR bodies.
+6. Never rewrite history, amend, or force-push
+
+## Secrets
+
+No secrets in code, commits, or configuration. Future LLM API keys go in `.env` (gitignored), referenced via `.env.example`.
+
+No absolute paths, emails, hostnames, account IDs, session IDs or tokens in any file content or PR text. In commit messages, the only email allowed is the noreply address in commit metadata and the platform-added Co-authored-by trailer.
+
+## Architecture Notes
+
+- `src/skill_graph.rs`: Load and validate skills.json into typed graph
+- Future modules: profile storage, gap analyzer, path planner, progress tracker
+- No `PathPlanner` trait. Deterministic core (`gap`, `plan`, `blocks`, `PlanRevision`, one semantic `diff`) and the `Llm` advisor (Timeout/Retry/Breaker/Chaos, deterministic fallback) are specified in `docs/design/DESIGN_v2.md` §4, §6, and §7. `docs/design/DESIGN_v2.1.md` wins where it conflicts.
+
+## Rust gotchas
+
+Summarised from DESIGN_v2 §8. `docs/design/DESIGN_v2.1.md` wins where it conflicts.
+
+- axum 0.8 paths are written `/{id}`. The old `/:id` form panics at startup.
+- Recent askama has no `askama_axum`. Implement `IntoResponse` (render to `Html`) or use `askama_web`, and pin versions.
+- An `async fn` in a trait is not object-safe. See DESIGN_v2 §8 and DESIGN_v2.1 #9 (`#[async_trait] trait Llm`, decorators generic over `L`, `Arc<dyn Llm>` in `AppState`).
