@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Fail when the work log is 200 lines or longer, when a decision's Commits list
 # does not match git log --grep="Decision: Dn$", or when a listed hash is not a commit.
-# Looking back is not checked. Hash length may differ; comparison is by prefix
-# (via the full commit id) and ignores order.
+# Looking back is not checked. Short hashes of different lengths match because both
+# sides are resolved to full commit ids. Order does not matter.
+# Bash 3.2: no mapfile; lists are read with while IFS= read -r.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -22,9 +23,7 @@ fi
 
 status=0
 
-# Heading, then the Commits line for that section (empty if there is none).
-# shellcheck disable=SC2034
-mapfile -t entries < <(
+entries=$(
   awk '
     /^##+[[:space:]]+D[0-9]+/ {
       if (id != "") {
@@ -48,89 +47,65 @@ mapfile -t entries < <(
   ' "$worklog"
 )
 
-prefix_match() {
-  local a=$1
-  local b=$2
-  [[ "$a" == "$b" || "$a" == "$b"* || "$b" == "$a"* ]]
-}
-
-for entry in "${entries[@]}"; do
+while IFS= read -r entry; do
+  [[ -z "$entry" ]] && continue
   id=${entry%%$'\t'*}
   commits_line=${entry#*$'\t'}
   if [[ "$id" == "$commits_line" ]]; then
     commits_line=""
   fi
 
-  mapfile -t listed < <(printf '%s\n' "$commits_line" | grep -oE '[0-9a-fA-F]{7,40}' || true)
-  mapfile -t logged < <(git log --grep="Decision: ${id}$" --format=%h)
-
-  listed_full=()
-  for hash in "${listed[@]}"; do
-    if [[ -z "$hash" ]]; then
-      continue
-    fi
+  listed_full=""
+  listed_short=""
+  hashes=$(printf '%s\n' "$commits_line" | grep -o -E '[0-9a-fA-F]{7,40}' || true)
+  while IFS= read -r hash; do
+    [[ -z "$hash" ]] && continue
+    listed_short="${listed_short}${hash} "
     if ! full=$(git rev-parse --verify --quiet "${hash}^{commit}"); then
       echo "work log: ${id} lists ${hash}, which is not a commit" >&2
       status=1
       continue
     fi
-    listed_full+=("$full")
-  done
+    listed_full="${listed_full}${full}"$'\n'
+  done <<EOF
+$hashes
+EOF
 
-  logged_full=()
-  for hash in "${logged[@]}"; do
-    if [[ -z "$hash" ]]; then
-      continue
-    fi
+  logged_full=""
+  logged_short=""
+  logged_hashes=$(git log --grep="Decision: ${id}$" --format=%h || true)
+  while IFS= read -r hash; do
+    [[ -z "$hash" ]] && continue
+    logged_short="${logged_short}${hash} "
     if ! full=$(git rev-parse --verify --quiet "${hash}^{commit}"); then
       echo "work log: ${id} trailer ${hash} does not resolve" >&2
       status=1
       continue
     fi
-    logged_full+=("$full")
-  done
+    logged_full="${logged_full}${full}"$'\n'
+  done <<EOF
+$logged_hashes
+EOF
 
-  # Unique, then compare as sets. Also accept a 7-char hash against an 8-char one.
-  mapfile -t listed_sorted < <(printf '%s\n' "${listed_full[@]:-}" | sed '/^$/d' | sort -u)
-  mapfile -t logged_sorted < <(printf '%s\n' "${logged_full[@]:-}" | sed '/^$/d' | sort -u)
-
-  missing=0
-  for full in "${listed_sorted[@]:-}"; do
-    [[ -z "$full" ]] && continue
-    found=0
-    for other in "${logged_sorted[@]:-}"; do
-      [[ -z "$other" ]] && continue
-      if prefix_match "$full" "$other"; then
-        found=1
-        break
-      fi
-    done
-    if [[ "$found" -eq 0 ]]; then
-      missing=1
-    fi
-  done
-  for full in "${logged_sorted[@]:-}"; do
-    [[ -z "$full" ]] && continue
-    found=0
-    for other in "${listed_sorted[@]:-}"; do
-      [[ -z "$other" ]] && continue
-      if prefix_match "$full" "$other"; then
-        found=1
-        break
-      fi
-    done
-    if [[ "$found" -eq 0 ]]; then
-      missing=1
-    fi
-  done
-
-  if [[ "$missing" -eq 1 || "${#listed_sorted[@]}" -ne "${#logged_sorted[@]}" ]]; then
+  listed_sorted=$(printf '%s\n' "$listed_full" | sed '/^$/d' | sort -u)
+  logged_sorted=$(printf '%s\n' "$logged_full" | sed '/^$/d' | sort -u)
+  if [[ "$listed_sorted" != "$logged_sorted" ]]; then
     echo "work log: ${id} Commits list does not match git log --grep=\"Decision: ${id}$\"" >&2
-    echo "work log: ${id} listed: ${listed[*]:-(none)}" >&2
-    echo "work log: ${id} logged: ${logged[*]:-(none)}" >&2
+    if [[ -z "${listed_short}" ]]; then
+      echo "work log: ${id} listed: (none)" >&2
+    else
+      echo "work log: ${id} listed:${listed_short}" >&2
+    fi
+    if [[ -z "${logged_short}" ]]; then
+      echo "work log: ${id} logged: (none)" >&2
+    else
+      echo "work log: ${id} logged:${logged_short}" >&2
+    fi
     status=1
   fi
-done
+done <<EOF
+$entries
+EOF
 
 if [[ "$status" -ne 0 ]]; then
   exit "$status"

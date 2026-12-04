@@ -95,3 +95,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: "false"
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+
+  macos-scripts:
+    name: macos bash 3.2 scripts
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: bash 3.2 scripts
+        run: |
+          /bin/bash scripts/check-redaction.sh
+          /bin/bash scripts/check-worklog.sh
+          /bin/bash scripts/tests/run.sh

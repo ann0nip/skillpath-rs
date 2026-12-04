@@ -3,6 +3,7 @@
 # strings. Prints file:line for each hit and never prints the match itself.
 # Cargo.lock is skipped. The allow-list is only the session-export fixture and
 # the two docs that show placeholder examples.
+# Bash 3.2: hits are a plain list, not an associative array.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -39,37 +40,36 @@ is_skipped() {
   esac
 }
 
-declare -A hits=()
+hits_file=$(mktemp)
+trap 'rm -f "$hits_file"' EXIT
 
 note_line() {
-  local file=$1
-  local lineno=$2
-  hits["${file}:${lineno}"]=1
+  printf '%s:%s\n' "$1" "$2" >> "$hits_file"
 }
 
 scan_pattern() {
   local file=$1
   local pattern=$2
-  local out
-  out=$(grep -n -I -E -e "$pattern" -- "$file" || true)
+  local out row lineno
+  out=$(grep -n -E -e "$pattern" -- "$file" 2>/dev/null || true)
   [[ -z "$out" ]] && return 0
-  local row lineno
   while IFS= read -r row; do
     lineno=${row%%:*}
     note_line "$file" "$lineno"
-  done <<< "$out"
+  done <<EOF
+$out
+EOF
 }
 
 scan_emails() {
   local file=$1
-  local out
-  out=$(grep -n -I -E -e "$email_pattern" -- "$file" || true)
+  local out row lineno content addrs addr allowed
+  out=$(grep -n -E -e "$email_pattern" -- "$file" 2>/dev/null || true)
   [[ -z "$out" ]] && return 0
-  local row lineno content addrs addr allowed
   while IFS= read -r row; do
     lineno=${row%%:*}
     content=${row#*:}
-    addrs=$(grep -oE "$email_pattern" <<< "$content" || true)
+    addrs=$(printf '%s\n' "$content" | grep -o -E "$email_pattern" || true)
     [[ -z "$addrs" ]] && continue
     while IFS= read -r addr; do
       [[ -z "$addr" ]] && continue
@@ -83,8 +83,12 @@ scan_emails() {
       if [[ "$allowed" -eq 0 ]]; then
         note_line "$file" "$lineno"
       fi
-    done <<< "$addrs"
-  done <<< "$out"
+    done <<EOF
+$addrs
+EOF
+  done <<EOF
+$out
+EOF
 }
 
 scan_file() {
@@ -112,12 +116,10 @@ else
   done < <(git ls-files -z)
 fi
 
-if [[ "${#hits[@]}" -eq 0 ]]; then
+if [[ ! -s "$hits_file" ]]; then
   echo "redaction scan: ok"
   exit 0
 fi
 
-while IFS= read -r hit; do
-  printf '%s\n' "$hit"
-done < <(printf '%s\n' "${!hits[@]}" | sort)
+sort -u "$hits_file"
 exit 1
