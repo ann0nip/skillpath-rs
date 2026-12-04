@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 cargo fmt --check
-scripts/check-redaction.sh
+# Staged content only. A dirty worktree line that is not staged does not block the commit.
+scripts/check-redaction.sh --cached
 
 if command -v gitleaks >/dev/null 2>&1; then
   if gitleaks protect --help >/dev/null 2>&1; then

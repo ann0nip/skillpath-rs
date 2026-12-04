@@ -101,7 +101,53 @@ scan_file() {
   scan_emails "$file"
 }
 
-if [[ "$#" -gt 0 ]]; then
+scan_cached_diff() {
+  local file="" lineno=0 row text tmp kept
+  while IFS= read -r row; do
+    if [[ "$row" == "diff --git "* ]]; then
+      file=""
+      continue
+    fi
+    if [[ "$row" == "+++ /dev/null" ]]; then
+      file=""
+      continue
+    fi
+    if [[ "$row" == "+++ b/"* ]]; then
+      file=${row#+++ b/}
+      if is_skipped "$file"; then
+        file=""
+      fi
+      continue
+    fi
+    if [[ "$row" == "@@ "* ]]; then
+      lineno=${row#*+}
+      lineno=${lineno%%[!0-9]*}
+      continue
+    fi
+    if [[ -z "$file" || "$row" != "+"* || "$row" == "+++"* ]]; then
+      continue
+    fi
+    text=${row:1}
+    tmp=$(mktemp)
+    printf '%s\n' "$text" > "$tmp"
+    scan_file "$tmp"
+    if grep -q -F "${tmp}:" "$hits_file"; then
+      kept=$(grep -v -F "${tmp}:" "$hits_file" || true)
+      if [[ -n "$kept" ]]; then
+        printf '%s\n' "$kept" > "$hits_file"
+      else
+        : > "$hits_file"
+      fi
+      note_line "$file" "$lineno"
+    fi
+    rm -f "$tmp"
+    lineno=$((lineno + 1))
+  done < <(git diff --cached --unified=0 --no-color)
+}
+
+if [[ "${1:-}" == "--cached" ]]; then
+  scan_cached_diff
+elif [[ "$#" -gt 0 ]]; then
   for file in "$@"; do
     if is_skipped "$file"; then
       continue
