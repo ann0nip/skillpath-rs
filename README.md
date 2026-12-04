@@ -24,7 +24,7 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 
 ## Prerequisites
 
-- Rust 1.70+ (install via [rustup](https://rustup.rs/))
+- Rust 1.85+ (install via [rustup](https://rustup.rs/)). That is the minimum the current dependency tree builds with.
 
 ## Running Locally
 
@@ -84,7 +84,7 @@ curl http://localhost:3000/health
 The service loads a graph of 100 skills from `skills.json`. Each skill has:
 - `id`: Unique identifier
 - `name`: Skill name
-- `parent_id`: Optional parent (forms prerequisite tree)
+- `parent_id`: Optional parent. Hierarchy only, not a prerequisite tree. Prerequisites live in `skill_meta.json` (DESIGN_v2 §6.4).
 
 The skill graph validates all parent references at startup.
 
