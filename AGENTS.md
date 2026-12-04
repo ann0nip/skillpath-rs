@@ -53,6 +53,8 @@ A commit implementing multiple decisions gets one trailer line per decision.
 
 Commits that only fill in hashes carry no `Decision:` trailer and are not listed.
 
+Commits that fix review items cite the review item in the body and carry no `Decision:` trailer, even when they change a decision's code.
+
 Check lists with the anchored search:
 
 ```bash
