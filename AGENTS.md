@@ -14,7 +14,7 @@ Do not touch `.claude/` and never create `CLAUDE.md`.
 
 ## Conventions
 
-- **Language:** Rust only for core capabilities. Idiomatic Rust required: use `Result` and `thiserror` for errors, no `unwrap()` outside tests, follow clippy lints.
+- **Language:** Rust only for core capabilities. Idiomatic Rust: `Result` and `thiserror` for domain errors. `anyhow` only in `main`. No `unwrap` or `expect` outside tests and startup validation. Follow clippy lints.
 - **Style:** Run `cargo fmt` before every commit. All code must pass `cargo clippy --all-targets -- -D warnings`.
 - **Testing:** Unit tests in module files. Integration tests in `tests/`. All tests must pass: `cargo test`.
 - **Dependencies:** Keep minimal. Current: axum, serde, tokio, thiserror, tracing.
@@ -32,14 +32,14 @@ Verify every commit:
 git log --format='%h %an <%ae> | %cn <%ce>'
 ```
 
-Every commit message ends with a trailer that names the tool: `Agent: Cursor cloud agent`.
+`Agent: Cursor cloud agent` goes in the final trailer block. A platform-added `Co-authored-by` may follow it. Never amend. Fix mistakes with new commits.
 
 ## Decision Log Rules
 
 From `.worklog/README.md`:
 
 1. **Give each decision an ID:** D1, D2, D3... in order
-2. **Log it when you make it:** Add entry to `.worklog/README.md` in the same commit as the first code carrying it out (or earlier), never at the end
+2. **Log it when you make it:** A decision's worklog entry lands in the same commit as, or before, the first commit carrying its trailer.
 3. **Tag every commit** that carries out the decision with a trailer:
    ```
    Add skill graph validation
@@ -49,7 +49,17 @@ From `.worklog/README.md`:
 
 A commit implementing multiple decisions gets one trailer line per decision.
 
-Don't squash, rebase, or force-push history.
+Commits that only fill in hashes carry no `Decision:` trailer and are not listed.
+
+Check lists with the anchored search:
+
+```bash
+git log --grep="Decision: Dn$" --format=%h
+```
+
+A `Commits:` correction says what changed and why in its own commit message. Decision text is never edited, except `Looking back`, which is filled in later per the starter template.
+
+Don't squash, rebase, or force-push history. Never amend.
 
 ## Verification Commands
 
@@ -62,19 +72,29 @@ cargo test
 
 ## Development Workflow
 
-1. Create feature branch: `git checkout -b cursor/<descriptive-name>-81fd`
+1. Work on the batch branch.
 2. Make small, frequent commits with clear messages
-3. Each decision-carrying commit ends with `Decision: Dn` trailer
+3. Each decision-carrying commit includes a `Decision: Dn` trailer, before the `Agent:` trailer
 4. Push to branch (never to main): `git push -u origin <branch-name>`
-5. Open PR to main
-6. Never rewrite history / force-push
+5. Open PR to main. No links to agent sessions in PR bodies.
+6. Never rewrite history, amend, or force-push
 
 ## Secrets
 
 No secrets in code, commits, or configuration. Future LLM API keys go in `.env` (gitignored), referenced via `.env.example`.
+
+Redaction, from DESIGN_v2 §9.3: no absolute paths, emails, account IDs, session IDs, or tokens in any file content, PR text, or commit message.
 
 ## Architecture Notes
 
 - `src/skill_graph.rs`: Load and validate skills.json into typed graph
 - Future modules: profile storage, gap analyzer, path planner, progress tracker
 - No `PathPlanner` trait. Deterministic core (`gap`, `plan`, `blocks`, `PlanRevision`, one semantic `diff`) and the `Llm` advisor (Timeout/Retry/Breaker/Chaos, deterministic fallback) are specified in `docs/design/DESIGN_v2.md` §4, §6, and §7. `docs/design/DESIGN_v2.1.md` wins where it conflicts.
+
+## Rust gotchas
+
+Summarised from DESIGN_v2 §8. `docs/design/DESIGN_v2.1.md` wins where it conflicts.
+
+- axum 0.8 paths are written `/{id}`. The old `/:id` form panics at startup.
+- Recent askama has no `askama_axum`. Implement `IntoResponse` (render to `Html`) or use `askama_web`, and pin versions.
+- An `async fn` in a trait is not object-safe. See §8 for the decorator-stack choice.
