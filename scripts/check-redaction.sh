@@ -14,16 +14,24 @@ home_prefix='/home/'
 bc_prefix='bc-'
 sk_prefix='sk-'
 xai_prefix='xai-'
-ghp_prefix='ghp_'
 pat_prefix='github_pat_'
-noreply_suffix='@users.noreply.github.com'
+gh_token='gh[opsru]_'
 example_com='@example.com'
 example_org='@example.org'
+agents_host='cursor.com/'
+agents_path='agents/'
+bcid_name='bcId'
+bcid_key="${bcid_name}="
 
 home_pattern="${users_prefix}[A-Za-z0-9]|${home_prefix}[A-Za-z0-9]"
+# URL-encoded /Users/ and /home/ prefixes. The character class keeps this file free of a literal.
+enc_pattern="%2[Ff](Users|home)%2[Ff][A-Za-z0-9]"
 session_pattern="${bc_prefix}[0-9a-fA-F]{8}-"
-token_pattern="(^|[^A-Za-z0-9])(${sk_prefix}|${xai_prefix})[A-Za-z0-9_-]{20,}|(^|[^A-Za-z0-9])${ghp_prefix}[A-Za-z0-9]{20,}|(^|[^A-Za-z0-9])${pat_prefix}[A-Za-z0-9_]{20,}"
+# Hex lookarounds, not a word boundary, so an underscore before a UUID still matches.
+uuid_pattern='(^|[^0-9A-Fa-f])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}($|[^0-9A-Fa-f])'
+token_pattern="(^|[^A-Za-z0-9])(${sk_prefix}|${xai_prefix})[A-Za-z0-9_-]{20,}|(^|[^A-Za-z0-9])${gh_token}[A-Za-z0-9]{20,}|(^|[^A-Za-z0-9])${pat_prefix}[A-Za-z0-9_]{20,}"
 email_pattern='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+link_pattern="${agents_host}${agents_path}|${bcid_key}"
 
 # Keep this list small. Docs are not skipped: their examples are written so the
 # patterns do not match. Only the synthetic fixture holds real-looking samples.
@@ -74,10 +82,9 @@ scan_emails() {
     [[ -z "$addrs" ]] && continue
     while IFS= read -r addr; do
       [[ -z "$addr" ]] && continue
+      # Noreply addresses are not allowed in file contents. They belong in
+      # commit metadata, and the commit scan drops Co-authored-by lines first.
       allowed=0
-      if [[ "$addr" == *"$noreply_suffix" ]]; then
-        allowed=1
-      fi
       if [[ "$addr" == *"$example_com" || "$addr" == *"$example_org" ]]; then
         allowed=1
       fi
@@ -96,9 +103,32 @@ scan_file() {
   local file=$1
   [[ -f "$file" ]] || return 0
   scan_pattern "$file" "$home_pattern"
+  scan_pattern "$file" "$enc_pattern"
   scan_pattern "$file" "$session_pattern"
+  scan_pattern "$file" "$uuid_pattern"
   scan_pattern "$file" "$token_pattern"
+  scan_pattern "$file" "$link_pattern"
   scan_emails "$file"
+}
+
+scan_text_line() {
+  local label=$1
+  local lineno=$2
+  local text=$3
+  local tmp kept
+  tmp=$(mktemp)
+  printf '%s\n' "$text" > "$tmp"
+  scan_file "$tmp"
+  if grep -q -F "${tmp}:" "$hits_file"; then
+    kept=$(grep -v -F "${tmp}:" "$hits_file" || true)
+    if [[ -n "$kept" ]]; then
+      printf '%s\n' "$kept" > "$hits_file"
+    else
+      : > "$hits_file"
+    fi
+    note_line "$label" "$lineno"
+  fi
+  rm -f "$tmp"
 }
 
 scan_cached_diff() {
@@ -128,25 +158,64 @@ scan_cached_diff() {
       continue
     fi
     text=${row:1}
-    tmp=$(mktemp)
-    printf '%s\n' "$text" > "$tmp"
-    scan_file "$tmp"
-    if grep -q -F "${tmp}:" "$hits_file"; then
-      kept=$(grep -v -F "${tmp}:" "$hits_file" || true)
-      if [[ -n "$kept" ]]; then
-        printf '%s\n' "$kept" > "$hits_file"
-      else
-        : > "$hits_file"
-      fi
-      note_line "$file" "$lineno"
-    fi
-    rm -f "$tmp"
+    scan_text_line "$file" "$lineno" "$text"
     lineno=$((lineno + 1))
   done < <(git diff --cached --unified=0 --no-color)
 }
 
+scan_commits() {
+  local range=$1
+  local hash="" lineno=0 row
+  while IFS= read -r row; do
+    if [[ "$row" == "COMMIT "* ]]; then
+      hash=${row#COMMIT }
+      lineno=0
+      continue
+    fi
+    lineno=$((lineno + 1))
+    # Trailers are the only place a noreply address may appear.
+    if [[ "$row" == "Co-authored-by:"* ]]; then
+      continue
+    fi
+    scan_text_line "commit ${hash}" "$lineno" "$row"
+  done < <(git log --format='COMMIT %H%n%B' "$range")
+}
+
+scan_env_body() {
+  local var_name=$1
+  local text=${!var_name-}
+  local end_marker begin_marker lineno=0 row
+  end_marker='<!-- CURSOR_AGENT_PR_BODY_END -->'
+  begin_marker='<!-- CURSOR_AGENT_PR_BODY_BEGIN -->'
+  # The platform appends its own block after the end marker (agent links
+  # included) and puts that block back on every body update. Scan the author
+  # text. A link in that text still fails.
+  if [[ "$text" == *"$end_marker"* ]]; then
+    text=${text%%"$end_marker"*}
+  fi
+  if [[ "$text" == *"$begin_marker"* ]]; then
+    text=${text#*"$begin_marker"}
+  fi
+  while IFS= read -r row; do
+    lineno=$((lineno + 1))
+    scan_text_line "pr-body" "$lineno" "$row"
+  done < <(printf '%s\n' "$text")
+}
+
 if [[ "${1:-}" == "--cached" ]]; then
   scan_cached_diff
+elif [[ "${1:-}" == "--commits" ]]; then
+  if [[ -z "${2:-}" ]]; then
+    echo "redaction scan: --commits needs a revision range" >&2
+    exit 2
+  fi
+  scan_commits "$2"
+elif [[ "${1:-}" == "--from-env" ]]; then
+  if [[ -z "${2:-}" ]]; then
+    echo "redaction scan: --from-env needs a variable name" >&2
+    exit 2
+  fi
+  scan_env_body "$2"
 elif [[ "$#" -gt 0 ]]; then
   for file in "$@"; do
     if is_skipped "$file"; then

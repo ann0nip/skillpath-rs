@@ -2,6 +2,11 @@ name: CI
 
 on:
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
   push:
     branches:
       - main
@@ -61,6 +66,12 @@ jobs:
           fetch-depth: 0
       - name: redaction scan
         run: scripts/check-redaction.sh
+      - name: commit messages and PR body
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          scripts/check-redaction.sh --commits origin/main..HEAD
+          scripts/check-redaction.sh --from-env PR_BODY
 
   worklog:
     name: work log lint
