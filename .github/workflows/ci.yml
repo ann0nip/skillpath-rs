@@ -66,11 +66,10 @@ jobs:
       - name: redaction scan
         run: scripts/check-redaction.sh
       - name: commit messages and PR body
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           scripts/check-redaction.sh --commits origin/main..HEAD
-          scripts/check-redaction.sh --from-env PR_BODY
+          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pr-body.md"
+          scripts/check-redaction.sh "$RUNNER_TEMP/pr-body.md"
 
   worklog:
     name: work log lint
