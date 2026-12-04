@@ -32,7 +32,7 @@ Verify every commit:
 git log --format='%h %an <%ae> | %cn <%ce>'
 ```
 
-`Agent: Cursor cloud agent` goes in the final trailer block. A platform-added `Co-authored-by` may follow it. Never amend. Fix mistakes with new commits.
+`Agent: Cursor cloud agent` goes in the final trailer block. The `Agent:` value names the tool that actually wrote the change (e.g. `Agent: Claude Code`, `Agent: Cursor cloud agent`). A platform-added `Co-authored-by` may follow it. Never amend. Fix mistakes with new commits.
 
 ## Decision Log Rules
 

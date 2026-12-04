@@ -107,3 +107,4 @@ Permanent history slips, left as committed:
 - Hash-fill commits `a469e08` and `2ffeb22` carry Decision trailers.
 - Batch 1 commits have no Agent trailer.
 - An unanchored decision search also matches `b7adb99` for D3 and D4.
+- The commit on main that added the Claude Code review skill (`2c13339`) carries `Agent: Grok`, but Claude Code wrote it; kept as is because history is not rewritten.
