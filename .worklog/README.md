@@ -123,3 +123,4 @@ Permanent history slips, left as committed:
 - An unanchored decision search also matches `b7adb99` for D3 and D4.
 - The commit on main that added the Claude Code review skill (`2c13339`) carries `Agent: Grok`, but Claude Code wrote it; kept as is because history is not rewritten.
 - `9bc9249` (pre-commit hook) implements D5 but has no `Decision: D5` trailer; kept as is.
+- Review-fix commits `32b8ef9` through `85fc26d` (10 commits) change D5's guards and carry no `Decision: D5` trailer. An earlier line about this was added in `fb1a264` and removed in `48acb8a`.
