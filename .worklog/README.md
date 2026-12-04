@@ -100,3 +100,10 @@ The first command should list the commits for that decision. The second should s
 ## Anything else
 
 Optional: known limitations, shortcuts you took because of the five-day window, or what you'd build next.
+
+Permanent history slips, left as committed:
+
+- D1, D2, and D4 entries landed after their first trailer commits.
+- Hash-fill commits `a469e08` and `2ffeb22` carry Decision trailers.
+- Batch 1 commits have no Agent trailer.
+- An unanchored decision search also matches `b7adb99` for D3 and D4.
