@@ -10,7 +10,9 @@ Learning path service for the Proxify Agentic Engineering Hackathon "Go beyond y
 
 Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
 
-Do not touch `.claude/` and never create `CLAUDE.md`.
+The Cursor cloud agent does not touch `.claude/`. The developer and Claude Code own that directory. Never create `CLAUDE.md`.
+
+Shell scripts must stay compatible with macOS `/bin/bash` 3.2: no associative arrays, no `mapfile` / `readarray`, no `${var,,}`, no `|&`, and no negative array indexes.
 
 ## Conventions
 
