@@ -83,7 +83,7 @@ cargo test
 
 No secrets in code, commits, or configuration. Future LLM API keys go in `.env` (gitignored), referenced via `.env.example`.
 
-Redaction, from DESIGN_v2 §9.3: no absolute paths, emails, account IDs, session IDs, or tokens in any file content, PR text, or commit message.
+No absolute paths, emails, hostnames, account IDs, session IDs or tokens in any file content or PR text. In commit messages, the only email allowed is the noreply address in commit metadata and the platform-added Co-authored-by trailer.
 
 ## Architecture Notes
 
@@ -97,4 +97,4 @@ Summarised from DESIGN_v2 §8. `docs/design/DESIGN_v2.1.md` wins where it confli
 
 - axum 0.8 paths are written `/{id}`. The old `/:id` form panics at startup.
 - Recent askama has no `askama_axum`. Implement `IntoResponse` (render to `Html`) or use `askama_web`, and pin versions.
-- An `async fn` in a trait is not object-safe. See §8 for the decorator-stack choice.
+- An `async fn` in a trait is not object-safe. See DESIGN_v2 §8 and DESIGN_v2.1 #9 (`#[async_trait] trait Llm`, decorators generic over `L`, `Arc<dyn Llm>` in `AppState`).
