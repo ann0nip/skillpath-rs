@@ -52,8 +52,8 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Rust.
 - **Why:** Result+thiserror give typed, idiomatic error handling perfect for LLM failures. Clippy enforces idiomatic patterns judges require. Compiler catches agent mistakes early in unfamiliar territory. Trade-off: steeper learning curve, slower iteration, longer compile times vs Elixir's fast feedback.
 - **Agent's role:** Human brief: Rust over Elixir chosen by human on agent's recommendation. Agent set up project structure and implemented foundation.
-- **Commits:** TBD
-- **Looking back:** TBD after implementation
+- **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`
+- **Looking back:** Too early to assess. Foundation batch complete.
 
 ---
 
@@ -66,8 +66,8 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** axum + JSON file storage.
 - **Why:** axum integrates with tokio ecosystem (consistency), async-first matches Rust async patterns, middleware composition enables future auth/validation layers. JSON files defer database choice until domain model stabilizes (batch 2+). Trade-off: JSON file locks limit concurrency, but profile operations are low-volume in a learning hackathon service.
 - **Agent's role:** Agent proposed this stack, human accepted. Agent implemented server skeleton and health endpoint.
-- **Commits:** TBD
-- **Looking back:** TBD
+- **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`
+- **Looking back:** Too early to assess. JSON storage deferred to batch 2 when domain model is finalized.
 
 ## Anything else
 
