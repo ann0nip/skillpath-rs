@@ -6,6 +6,13 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
+# Locally a missing gitleaks only skips the gitleaks checks. CI installs it, so
+# there a missing gitleaks is a broken job, not a reason to skip.
+if [[ "${CI:-}" == "true" ]] && ! command -v gitleaks >/dev/null 2>&1; then
+  echo "session export test: gitleaks is not installed and CI=true" >&2
+  exit 1
+fi
+
 fixture="scripts/tests/session-sample.jsonl"
 work=$(mktemp)
 out_dir=$(mktemp -d)
@@ -18,7 +25,9 @@ betas_input=$(mktemp)
 betas_dir=$(mktemp -d)
 keyed_input=$(mktemp)
 keyed_dir=$(mktemp -d)
-trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir"' EXIT
+cut_input=$(mktemp)
+cut_report=$(mktemp)
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir"' EXIT
 
 users_prefix='/Users/'
 home_prefix='/home/'
@@ -241,7 +250,7 @@ fi
 # Claude transcripts log the request beta flags as an array of dated names. The
 # default rules read the name after a flag such as oauth-2025-04-20 as a key.
 # .gitleaks.toml drops only that match: the list exports clean, and a fake key
-# on the same line still fails the export. Both checks need gitleaks.
+# on the same line still fails the export. These checks need gitleaks.
 if command -v gitleaks >/dev/null 2>&1; then
   betas_json='"betas":["claude-code-20250219","oauth-2025-04-20","juniper-cobalt-2025-07-21","other-feature-2025-02-20"]'
   printf '{"type":"request","params":{%s}}\n' "$betas_json" > "$betas_input"
@@ -275,6 +284,42 @@ if command -v gitleaks >/dev/null 2>&1; then
   if [[ "$keyed_log" != *"redaction scan: ok"* || -n "$(find "$keyed_dir" -mindepth 1 -print)" ]]; then
     echo "session export test: the fake key did not fail at gitleaks, or a file was left behind" >&2
     printf '%s\n' "$keyed_log" >&2
+    exit 1
+  fi
+
+  # gitleaks reads long files in chunks. A chunk that ends inside the flag name
+  # after the keyword flag cuts the match there, with no closing quote. Feed that
+  # exact match at the end of a file without a newline: the default rules must
+  # report it, and the repo config must pass it.
+  flag_a='oauth-2025-04-20'
+  flag_cut='juniper-cobalt-2025-'
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s' "$flag_a" "$flag_cut" > "$cut_input"
+  env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML gitleaks dir "$cut_input" --no-banner \
+    --report-format json --report-path "$cut_report" >/dev/null 2>&1 || true
+  python3 - "$cut_report" "${flag_a}\",\"${flag_cut}" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    matches = [finding.get("Match") for finding in json.load(handle)]
+if matches != [sys.argv[2]]:
+    print("session export test: the default rules did not report the cut-off match", file=sys.stderr)
+    sys.exit(1)
+PY
+  if ! gitleaks dir "$cut_input" --no-banner --config .gitleaks.toml >/dev/null 2>&1; then
+    echo "session export test: the repo config flagged the cut-off beta flag" >&2
+    exit 1
+  fi
+  # The cut-off form allows lowercase letters, digits and hyphens only. A cut-off
+  # value with an uppercase letter is still a hit.
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s%s' "$flag_a" "$gk1" "$gk2" > "$cut_input"
+  if gitleaks dir "$cut_input" --no-banner --config .gitleaks.toml >/dev/null 2>&1; then
+    mixed_status=0
+  else
+    mixed_status=$?
+  fi
+  if [[ "$mixed_status" -ne 1 ]]; then
+    echo "session export test: a cut-off mixed-case value was not a hit (exit ${mixed_status})" >&2
     exit 1
   fi
   echo "session export test: beta-flag allowlist ok"

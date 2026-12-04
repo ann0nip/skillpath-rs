@@ -5,6 +5,11 @@
 # its keywords, followed by a comma, as a key assignment, and the next flag
 # name as the key. The entry below drops only that match: two dated flag names
 # joined by "," and nothing else. The rule stays on for every other match.
+#
+# gitleaks reads long files in chunks. When a chunk ends inside the second flag
+# name, the match stops there without its closing quote. The second regex
+# covers that: a dated flag name, then a cut-off one of lowercase letters,
+# digits and hyphens, with nothing after it.
 
 [extend]
 useDefault = true
@@ -15,4 +20,5 @@ targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = [
   '''^[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})","[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})"$''',
+  '''^[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})","[a-z][a-z0-9-]*$''',
 ]
