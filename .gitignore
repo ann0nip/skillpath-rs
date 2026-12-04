@@ -11,8 +11,8 @@
 # Environment
 .env
 
-# Profile storage
-/profiles/
+# Runtime data (profile, plan revisions)
+/var/
 
 # macOS
 .DS_Store
