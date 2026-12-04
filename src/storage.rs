@@ -85,27 +85,30 @@ impl Storage {
     }
 
     fn save_profiles(&self) -> Result<()> {
-        let profiles = self.profiles.read().map_err(|e| {
-            Error::StorageError(format!("Failed to acquire read lock: {}", e))
-        })?;
+        let profiles = self
+            .profiles
+            .read()
+            .map_err(|e| Error::StorageError(format!("Failed to acquire read lock: {}", e)))?;
         let content = serde_json::to_string_pretty(&*profiles)?;
         fs::write(self.profiles_file(), content)?;
         Ok(())
     }
 
     fn save_gaps(&self) -> Result<()> {
-        let gaps = self.gaps.read().map_err(|e| {
-            Error::StorageError(format!("Failed to acquire read lock: {}", e))
-        })?;
+        let gaps = self
+            .gaps
+            .read()
+            .map_err(|e| Error::StorageError(format!("Failed to acquire read lock: {}", e)))?;
         let content = serde_json::to_string_pretty(&*gaps)?;
         fs::write(self.gaps_file(), content)?;
         Ok(())
     }
 
     fn save_paths(&self) -> Result<()> {
-        let paths = self.paths.read().map_err(|e| {
-            Error::StorageError(format!("Failed to acquire read lock: {}", e))
-        })?;
+        let paths = self
+            .paths
+            .read()
+            .map_err(|e| Error::StorageError(format!("Failed to acquire read lock: {}", e)))?;
         let content = serde_json::to_string_pretty(&*paths)?;
         fs::write(self.paths_file(), content)?;
         Ok(())
@@ -131,9 +134,10 @@ impl Storage {
     }
 
     pub fn update_profile(&self, id: &str, profile: Profile) -> Result<Profile> {
-        let mut profiles = self.profiles.write().map_err(|e| {
-            Error::StorageError(format!("Failed to acquire write lock: {}", e))
-        })?;
+        let mut profiles = self
+            .profiles
+            .write()
+            .map_err(|e| Error::StorageError(format!("Failed to acquire write lock: {}", e)))?;
 
         if !profiles.contains_key(id) {
             return Err(Error::ProfileNotFound(id.to_string()));
@@ -161,7 +165,9 @@ impl Storage {
             .map_err(|e| Error::StorageError(format!("Failed to acquire read lock: {}", e)))?
             .get(profile_id)
             .cloned()
-            .ok_or_else(|| Error::StorageError(format!("No gap analysis for profile {}", profile_id)))
+            .ok_or_else(|| {
+                Error::StorageError(format!("No gap analysis for profile {}", profile_id))
+            })
     }
 
     pub fn save_learning_path(&self, path: LearningPath) -> Result<LearningPath> {
@@ -180,6 +186,8 @@ impl Storage {
             .map_err(|e| Error::StorageError(format!("Failed to acquire read lock: {}", e)))?
             .get(profile_id)
             .cloned()
-            .ok_or_else(|| Error::StorageError(format!("No learning path for profile {}", profile_id)))
+            .ok_or_else(|| {
+                Error::StorageError(format!("No learning path for profile {}", profile_id))
+            })
     }
 }

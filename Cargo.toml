@@ -11,14 +11,15 @@ name = "learning_path_service"
 path = "src/main.rs"
 
 [dependencies]
-axum = "0.7"
-tokio = { version = "1", features = ["full"] }
+axum = "0.7.5"
+tokio = { version = "1.40", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-thiserror = "1.0"
-uuid = { version = "1.0", features = ["v4", "serde"] }
+uuid = { version = "1.10", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
+hyper = "1.4"
+hyper-util = "0.1.5"
 
 [dev-dependencies]
-tower = "0.4"
-http-body-util = "0.1"
+tower = { version = "0.4", features = ["util"] }
+http-body-util = "0.1.5"

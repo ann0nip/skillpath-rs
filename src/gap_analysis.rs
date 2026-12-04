@@ -3,7 +3,11 @@ use crate::error::Result;
 use crate::skill_graph::SkillGraph;
 use std::collections::HashSet;
 
-pub fn analyze_gap(profile: &Profile, skill_graph: &SkillGraph, target_skills: &[u32]) -> Result<GapAnalysis> {
+pub fn analyze_gap(
+    profile: &Profile,
+    skill_graph: &SkillGraph,
+    target_skills: &[u32],
+) -> Result<GapAnalysis> {
     let current_skill_ids: HashSet<u32> = profile
         .current_skills
         .iter()
@@ -20,7 +24,7 @@ pub fn analyze_gap(profile: &Profile, skill_graph: &SkillGraph, target_skills: &
 
         // Get prerequisites for this skill
         let prerequisites = skill_graph.get_prerequisites(skill_id)?;
-        
+
         // Check if we need to learn any prerequisites
         let missing_prereqs: Vec<u32> = prerequisites
             .iter()
@@ -64,7 +68,13 @@ pub fn analyze_gap(profile: &Profile, skill_graph: &SkillGraph, target_skills: &
     })
 }
 
-pub fn add_skill_to_gap(gap: &mut GapAnalysis, skill_id: u32, skill_name: String, reason: String, skill_graph: &SkillGraph) -> Result<()> {
+pub fn add_skill_to_gap(
+    gap: &mut GapAnalysis,
+    skill_id: u32,
+    skill_name: String,
+    reason: String,
+    skill_graph: &SkillGraph,
+) -> Result<()> {
     // Check if skill already exists in gap
     if gap.missing_skills.iter().any(|g| g.skill_id == skill_id) {
         return Ok(());
@@ -72,7 +82,7 @@ pub fn add_skill_to_gap(gap: &mut GapAnalysis, skill_id: u32, skill_name: String
 
     // Get prerequisites
     let prerequisites = skill_graph.get_prerequisites(skill_id)?;
-    
+
     gap.missing_skills.push(Gap {
         skill_id,
         skill_name,
@@ -84,7 +94,7 @@ pub fn add_skill_to_gap(gap: &mut GapAnalysis, skill_id: u32, skill_name: String
         },
     });
     gap.timestamp = chrono::Utc::now().to_rfc3339();
-    
+
     Ok(())
 }
 
@@ -153,7 +163,7 @@ mod tests {
         let target_skills = vec![3]; // TypeScript
 
         let gap = analyze_gap(&profile, &graph, &target_skills).unwrap();
-        
+
         // Should identify TypeScript as missing (we have JS and Programming)
         assert_eq!(gap.missing_skills.len(), 1);
         assert!(gap.missing_skills.iter().any(|g| g.skill_id == 3));
@@ -166,7 +176,7 @@ mod tests {
         let target_skills = vec![3, 4]; // TypeScript and React
 
         let gap = analyze_gap(&profile, &graph, &target_skills).unwrap();
-        
+
         // Should have TypeScript and React, but no duplicates of shared prerequisites
         let skill_ids: Vec<u32> = gap.missing_skills.iter().map(|g| g.skill_id).collect();
         let unique_ids: HashSet<u32> = skill_ids.iter().copied().collect();
@@ -182,8 +192,15 @@ mod tests {
         let mut gap = analyze_gap(&profile, &graph, &target_skills).unwrap();
         let initial_count = gap.missing_skills.len();
 
-        add_skill_to_gap(&mut gap, 4, "React".to_string(), "User wants to learn React".to_string(), &graph).unwrap();
-        
+        add_skill_to_gap(
+            &mut gap,
+            4,
+            "React".to_string(),
+            "User wants to learn React".to_string(),
+            &graph,
+        )
+        .unwrap();
+
         assert_eq!(gap.missing_skills.len(), initial_count + 1);
         assert!(gap.missing_skills.iter().any(|g| g.skill_id == 4));
     }
@@ -198,7 +215,7 @@ mod tests {
         let initial_count = gap.missing_skills.len();
 
         remove_skill_from_gap(&mut gap, 3);
-        
+
         assert_eq!(gap.missing_skills.len(), initial_count - 1);
         assert!(!gap.missing_skills.iter().any(|g| g.skill_id == 3));
     }

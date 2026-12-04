@@ -70,9 +70,7 @@ impl SkillGraph {
     }
 
     pub fn get_skill(&self, id: u32) -> Result<&Skill> {
-        self.skills
-            .get(&id)
-            .ok_or_else(|| Error::SkillNotFound(id))
+        self.skills.get(&id).ok_or(Error::SkillNotFound(id))
     }
 
     pub fn get_children(&self, id: u32) -> Vec<u32> {

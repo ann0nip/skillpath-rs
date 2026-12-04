@@ -1,5 +1,5 @@
 use crate::domain::{
-    AddSkillToGapRequest, CreateProfileRequest, Gap, GapAnalysis, LearningPath, Profile,
+    AddSkillToGapRequest, CreateProfileRequest, GapAnalysis, LearningPath, Profile,
     UpdateProfileRequest,
 };
 use crate::error::Error;
@@ -14,7 +14,7 @@ use axum::{
     routing::{delete, get, post, put},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::sync::Arc;
 
 pub struct AppState {
@@ -47,9 +47,15 @@ pub fn app(state: AppState) -> Router {
         .route("/profiles/:id/gap", get(get_gap_analysis))
         .route("/profiles/:id/gap/analyze", post(analyze_gap))
         .route("/profiles/:id/gap/skills", post(add_skill_to_gap))
-        .route("/profiles/:id/gap/skills/:skill_id", delete(remove_skill_from_gap))
+        .route(
+            "/profiles/:id/gap/skills/:skill_id",
+            delete(remove_skill_from_gap),
+        )
         .route("/profiles/:id/learning-path", get(get_learning_path))
-        .route("/profiles/:id/learning-path/generate", post(generate_learning_path))
+        .route(
+            "/profiles/:id/learning-path/generate",
+            post(generate_learning_path),
+        )
         .route("/health", get(health_check))
         .with_state(shared_state)
 }
@@ -127,7 +133,7 @@ async fn add_skill_to_gap(
 ) -> Result<Json<GapAnalysis>, Error> {
     let mut gap = state.storage.get_gap_analysis(&id)?;
     let skill = state.skill_graph.get_skill(req.skill_id)?;
-    
+
     gap_analysis::add_skill_to_gap(
         &mut gap,
         req.skill_id,
@@ -135,7 +141,7 @@ async fn add_skill_to_gap(
         req.reason,
         &state.skill_graph,
     )?;
-    
+
     let saved = state.storage.save_gap_analysis(gap)?;
     Ok(Json(saved))
 }

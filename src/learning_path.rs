@@ -5,10 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 const DEFAULT_HOURS_PER_SKILL: u32 = 40;
 
-pub fn generate_learning_path(
-    gap: &GapAnalysis,
-    skill_graph: &SkillGraph,
-) -> Result<LearningPath> {
+pub fn generate_learning_path(gap: &GapAnalysis, skill_graph: &SkillGraph) -> Result<LearningPath> {
     let mut steps = Vec::new();
     let mut processed = HashSet::new();
     let mut skill_to_prereqs: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -21,14 +18,20 @@ pub fn generate_learning_path(
     }
 
     // Topological sort to order skills by prerequisites
-    let ordered_skills = topological_sort(&gap.missing_skills.iter().map(|g| g.skill_id).collect::<Vec<_>>(), &skill_to_prereqs);
+    let ordered_skills = topological_sort(
+        &gap.missing_skills
+            .iter()
+            .map(|g| g.skill_id)
+            .collect::<Vec<_>>(),
+        &skill_to_prereqs,
+    );
 
     // Create learning steps in order
     for (order, skill_id) in ordered_skills.iter().enumerate() {
         if processed.insert(*skill_id) {
             let skill = skill_graph.get_skill(*skill_id)?;
             let prerequisites = skill_to_prereqs.get(skill_id).cloned();
-            
+
             steps.push(LearningStep {
                 skill_id: *skill_id,
                 skill_name: skill.name.clone(),
@@ -64,7 +67,7 @@ fn topological_sort(skills: &[u32], prereq_map: &HashMap<u32, Vec<u32>>) -> Vec<
         if visited.contains(&skill_id) {
             return;
         }
-        
+
         if temp_mark.contains(&skill_id) {
             // Cycle detected, but we'll handle gracefully
             return;
@@ -86,7 +89,13 @@ fn topological_sort(skills: &[u32], prereq_map: &HashMap<u32, Vec<u32>>) -> Vec<
 
     for &skill_id in skills {
         if !visited.contains(&skill_id) {
-            visit(skill_id, prereq_map, &mut visited, &mut temp_mark, &mut result);
+            visit(
+                skill_id,
+                prereq_map,
+                &mut visited,
+                &mut temp_mark,
+                &mut result,
+            );
         }
     }
 
@@ -96,9 +105,9 @@ fn topological_sort(skills: &[u32], prereq_map: &HashMap<u32, Vec<u32>>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Skill;
     use crate::domain::{Gap, GapAnalysis};
     use crate::skill_graph::SkillGraph;
-    use crate::domain::Skill;
 
     fn sample_gap_analysis() -> GapAnalysis {
         GapAnalysis {
