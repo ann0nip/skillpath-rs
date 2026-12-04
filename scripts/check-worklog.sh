@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Fail when the work log is 200 lines or longer, when a decision's Commits list
-# does not match git log --grep="Decision: Dn$", or when a listed hash is not a commit.
-# Looking back is not checked. Short hashes of different lengths match because both
-# sides are resolved to full commit ids. Order does not matter.
+# does not match git log --grep="Decision: Dn$", when a listed hash is not a commit,
+# when D ids are not unique and sequential from D1, or when a Decision trailer
+# names an id that has no entry. Looking back is not checked. Short hashes of
+# different lengths match because both sides are resolved to full commit ids.
+# Order of hashes does not matter.
 # Bash 3.2: no mapfile; lists are read with while IFS= read -r.
 set -euo pipefail
 
@@ -22,6 +24,7 @@ if (( lines >= 200 )); then
 fi
 
 status=0
+seen_ids=""
 
 entries=$(
   awk '
@@ -50,6 +53,7 @@ entries=$(
 while IFS= read -r entry; do
   [[ -z "$entry" ]] && continue
   id=${entry%%$'\t'*}
+  seen_ids="${seen_ids}${id}"$'\n'
   commits_line=${entry#*$'\t'}
   if [[ "$id" == "$commits_line" ]]; then
     commits_line=""
@@ -105,6 +109,43 @@ EOF
   fi
 done <<EOF
 $entries
+EOF
+
+id_lines=$(printf '%s\n' "$seen_ids" | sed '/^$/d')
+if [[ -n "$id_lines" ]]; then
+  id_count=$(printf '%s\n' "$id_lines" | wc -l)
+  id_count=${id_count//[[:space:]]/}
+  unique_count=$(printf '%s\n' "$id_lines" | sort -u | wc -l)
+  unique_count=${unique_count//[[:space:]]/}
+  if [[ "$id_count" -ne "$unique_count" ]]; then
+    echo "work log: decision ids must be unique" >&2
+    status=1
+  fi
+  expected=1
+  while IFS= read -r id; do
+    [[ -z "$id" ]] && continue
+    num=${id#D}
+    if [[ "$num" -ne "$expected" ]]; then
+      echo "work log: decision ids must run D1, D2, ... without gaps (found ${id}, expected D${expected})" >&2
+      status=1
+      break
+    fi
+    expected=$((expected + 1))
+  done <<EOF
+$(printf '%s\n' "$id_lines" | sort -t 'D' -k2,2n)
+EOF
+fi
+
+trailer_ids=$(git log --format=%B | grep -E '^Decision: D[0-9]+$' || true)
+trailer_ids=$(printf '%s\n' "$trailer_ids" | sed 's/^Decision: //' | sed '/^$/d' | sort -u)
+while IFS= read -r id; do
+  [[ -z "$id" ]] && continue
+  if ! printf '%s\n' "$id_lines" | grep -qx "$id"; then
+    echo "work log: Decision: ${id} has no entry" >&2
+    status=1
+  fi
+done <<EOF
+$trailer_ids
 EOF
 
 if [[ "$status" -ne 0 ]]; then
