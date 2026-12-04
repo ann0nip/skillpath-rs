@@ -8,6 +8,8 @@ Learning path service for the Proxify Agentic Engineering Hackathon "Go beyond y
 
 **Current status:** Foundation batch complete. Capabilities 1-3 (profile, gap analysis, learning path) and capabilities 4-5 (progress tracking, agent feature) are implemented in future batches.
 
+Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
+
 ## Conventions
 
 - **Language:** Rust only for core capabilities. Idiomatic Rust required: use `Result` and `thiserror` for errors, no `unwrap()` outside tests, follow clippy lints.
@@ -32,7 +34,7 @@ Verify every commit:
 git log --format='%h %an <%ae> | %cn <%ce>'
 ```
 
-NO Co-authored-by trailers. NO agent/bot attribution in commits or PR.
+Every commit message ends with a trailer that names the tool: `Agent: Cursor cloud agent`. Do not add Co-authored-by trailers.
 
 ## Decision Log Rules
 
