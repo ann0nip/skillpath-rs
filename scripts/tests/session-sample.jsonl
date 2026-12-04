@@ -1,2 +1,10 @@
 {"role":"user","content":"Open /home/fakeuser/proj/notes.txt and /Users/fakeuser/Desktop/plan.md"}
 {"role":"assistant","content":"Mail test@example.com and cite 12345678-1234-1234-1234-123456789abc plus bc-abcdef12-3456-7890"}
+{"role":"user","content":"owner __ACCOUNT__ host __HOST__ dashed __ACCOUNT_DASH__"}
+{"role":"user","content":"folder -Users-fakeuser-Library and -home-fakeuser-proj"}
+{"role":"user","content":"encoded %2FUsers%2Ffakeuser%2FDesktop and %2Fhome%2Ffakeuser%2Fproj"}
+{"role":"user","content":"nodes MDQ6VXNlcjAwMDAw and U_kgDOFakeNodeId extra __EXTRA_ID__"}
+{"role":"user","content":"event_12345678-1234-1234-1234-123456789abc"}
+{"role":"user","content":"token gho_abcdefghijklmnopqrst"}
+{"role":"user","content":"edit __REPO__/src/main.rs"}
+{"role":"user","content":"line sep   inside"}

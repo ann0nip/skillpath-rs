@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Prove the synthetic session fixture is redacted and stays valid JSONL.
 # Banned strings are built from pieces so this file does not trip the scan.
+# Output goes to a temp directory and never touches agent-sessions/.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
 fixture="scripts/tests/session-sample.jsonl"
 work=$(mktemp)
-day=$(date -u +%Y-%m-%d)
-out="agent-sessions/${day}_batch-0_cursor.jsonl"
-trap 'rm -f "$work" "$out"' EXIT
+out_dir=$(mktemp -d)
+mkdir -p var
+extra_file="var/redact-extra.txt"
+trap 'rm -f "$work" "$extra_file"; rm -rf "$out_dir"' EXIT
 
 users_prefix='/Users/'
 home_prefix='/home/'
@@ -29,30 +31,111 @@ session_id="${bc_prefix}${bc_hex}${bc_rest}"
 sk_prefix='sk-'
 sk_body='abcdefghijklmnopqrst'
 token="${sk_prefix}${sk_body}"
+gho_prefix='gho_'
+gho_body='abcdefghijklmnopqrst'
+gho_token="${gho_prefix}${gho_body}"
+node_mdq_prefix='MDQ6'
+node_mdq_body='VXNlcjAwMDAw'
+node_mdq="${node_mdq_prefix}${node_mdq_body}"
+node_ukg_prefix='U_kg'
+node_ukg_body='DOFakeNodeId'
+node_ukg="${node_ukg_prefix}${node_ukg_body}"
+extra_id='EXTRAID123456'
+enc_slash='%2F'
+enc_users="${enc_slash}Users${enc_slash}"
+enc_home="${enc_slash}home${enc_slash}"
+folder_users='-Users-'
+folder_home='-home-'
+account_name=$(id -un)
+account_dash=${account_name//_/-}
+host_name=$(hostname -s 2>/dev/null || hostname)
+repo_root=$(pwd -P)
 
-python3 - "$fixture" "$work" "$token" <<'PY'
+printf '%s\n' "$extra_id" > "$extra_file"
+
+python3 - "$fixture" "$work" "$token" "$account_name" "$account_dash" "$host_name" "$repo_root" "$extra_id" <<'PY'
 import json
 import sys
 
-src, dst, token = sys.argv[1:]
-with open(src, encoding="utf-8") as handle:
+src, dst, token, account, account_dash, host, repo, extra = sys.argv[1:]
+with open(src, encoding="utf-8", newline="\n") as handle:
     raw = handle.read().split("\n")
 if raw and raw[-1] == "":
     raw = raw[:-1]
-lines = [line for line in raw if line.strip()]
+replacements = (
+    ("__ACCOUNT_DASH__", account_dash),
+    ("__ACCOUNT__", account),
+    ("__HOST__", host),
+    ("__REPO__", repo),
+    ("__EXTRA_ID__", extra),
+)
+lines = []
+for line in raw:
+    if not line.strip():
+        continue
+    for needle, value in replacements:
+        line = line.replace(needle, value)
+    lines.append(line)
 lines.append(json.dumps({"role": "tool", "content": "token " + token}, separators=(",", ":")))
-with open(dst, "w", encoding="utf-8") as handle:
+with open(dst, "w", encoding="utf-8", newline="\n") as handle:
     handle.write("\n".join(lines) + "\n")
 PY
 
-"$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work"
+export_args=(--tool cursor --batch 0 --input "$work" --out-dir "$out_dir")
+if ! command -v gitleaks >/dev/null 2>&1; then
+  export_args+=(--allow-no-gitleaks)
+fi
+"$BASH" scripts/export-session.sh "${export_args[@]}"
 
-python3 - "$out" "$home_path" "$user_path" "$email" "$uuid" "$session_id" "$token" <<'PY'
+produced=$(ls -1 "$out_dir")
+if [[ "$(printf '%s\n' "$produced" | wc -l)" -ne 1 ]]; then
+  echo "session export test: expected one output file" >&2
+  exit 1
+fi
+out="${out_dir}/${produced}"
+
+# A second run must add a suffix instead of overwriting.
+"$BASH" scripts/export-session.sh "${export_args[@]}"
+second=$(ls -1 "$out_dir" | wc -l)
+second=${second//[[:space:]]/}
+if [[ "$second" -ne 2 ]]; then
+  echo "session export test: a second export overwrote the first" >&2
+  exit 1
+fi
+
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  "$BASH" scripts/export-session.sh --tool cursor --batch setup --input "$work" --out-dir "$out_dir" --allow-no-gitleaks
+else
+  "$BASH" scripts/export-session.sh --tool cursor --batch setup --input "$work" --out-dir "$out_dir"
+fi
+if ! ls -1 "$out_dir" | grep -q 'batch-setup_cursor'; then
+  echo "session export test: setup batch name was rejected" >&2
+  exit 1
+fi
+if "$BASH" scripts/export-session.sh --tool cursor --batch '1ab' --input "$work" --out-dir "$out_dir"; then
+  echo "session export test: batch 1ab should have been rejected" >&2
+  exit 1
+fi
+
+encoded=$(printf '%s' "$repo_root" | sed 's/[^A-Za-z0-9]/-/g')
+if [[ "$encoded" == *'/'* || "$encoded" == *'.'* || "$encoded" == *'_'* ]]; then
+  echo "session export test: Claude folder encoding left a non-alphanumeric" >&2
+  exit 1
+fi
+
+python3 - "$out" "$home_path" "$user_path" "$email" "$uuid" "$session_id" "$token" \
+  "$gho_token" "$node_mdq" "$node_ukg" "$extra_id" "$enc_users" "$enc_home" \
+  "$folder_users" "$folder_home" "$account_name" "$account_dash" "$host_name" "$repo_root" <<'PY'
 import json
 import sys
 
-path, home_path, user_path, email, uuid, session_id, token = sys.argv[1:]
-text = open(path, encoding="utf-8").read()
+(
+    path, home_path, user_path, email, uuid, session_id, token,
+    gho_token, node_mdq, node_ukg, extra_id, enc_users, enc_home,
+    folder_users, folder_home, account, account_dash, host, repo,
+) = sys.argv[1:]
+with open(path, encoding="utf-8", newline="\n") as handle:
+    text = handle.read()
 banned = [
     (home_path, "home path"),
     (user_path, "user path"),
@@ -60,17 +143,49 @@ banned = [
     (uuid, "uuid"),
     (session_id, "session id"),
     (token, "token"),
+    (gho_token, "gh token"),
+    (node_mdq, "node id"),
+    (node_ukg, "user node id"),
+    (extra_id, "extra id"),
+    (enc_users, "encoded users path"),
+    (enc_home, "encoded home path"),
+    (folder_users, "folder users path"),
+    (folder_home, "folder home path"),
+    (account, "account name"),
+    (account_dash, "dashed account name"),
+    (host, "hostname"),
+    (repo, "repo root"),
 ]
 for item, label in banned:
-    if item in text:
-        print(f"session export test: {label} was not replaced", file=sys.stderr)
+    if item and item in text:
+        print("session export test: {0} was not replaced".format(label), file=sys.stderr)
         sys.exit(1)
-for placeholder in ("<path>", "<email>", "<id>", "<secret>"):
+for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "-<path>-", "./src/main.rs"):
     if placeholder not in text:
-        print(f"session export test: missing {placeholder}", file=sys.stderr)
+        print("session export test: missing {0}".format(placeholder), file=sys.stderr)
         sys.exit(1)
-for line in text.split("\n"):
-    if line:
-        json.loads(line)
+parts = text.split("\n")
+if parts and parts[-1] == "":
+    parts.pop()
+saw_separator = False
+for line in parts:
+    obj = json.loads(line)
+    if ": " in line or ", " in line:
+        print("session export test: json was not compact", file=sys.stderr)
+        sys.exit(1)
+    content = obj.get("content", "")
+    if "\u2028" in content:
+        saw_separator = True
+if not saw_separator:
+    print("session export test: U+2028 line was split or dropped", file=sys.stderr)
+    sys.exit(1)
 print("session export test: ok")
 PY
+
+# Missing gitleaks fails closed unless the flag is passed.
+bare_path="/usr/bin:/bin"
+if PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir"; then
+  echo "session export test: missing gitleaks should fail" >&2
+  exit 1
+fi
+PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir" --allow-no-gitleaks >/dev/null

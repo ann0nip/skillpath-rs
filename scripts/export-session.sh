@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # Export one agent session to agent-sessions/YYYY-MM-DD_batch-<n>_<tool>.jsonl
 # and replace home paths, emails, ids, and token-shaped strings with placeholders.
+# Prefer --input. The Claude folder lookup is only a fallback.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
 usage() {
-  echo "usage: scripts/export-session.sh --tool <claude|cursor> --batch <n> [--input <file>]" >&2
+  echo "usage: scripts/export-session.sh --tool <claude|cursor> --batch <setup|n|na> [--input <file>] [--out-dir <dir>] [--allow-no-gitleaks]" >&2
+  echo "Prefer --input. Without it, --tool claude reads the newest jsonl in the Claude project folder." >&2
   exit 2
 }
 
 tool=""
 batch=""
 input=""
+out_dir="agent-sessions"
+allow_no_gitleaks=0
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
@@ -28,6 +32,14 @@ while [[ "$#" -gt 0 ]]; do
       input=${2:-}
       shift 2
       ;;
+    --out-dir)
+      out_dir=${2:-}
+      shift 2
+      ;;
+    --allow-no-gitleaks)
+      allow_no_gitleaks=1
+      shift
+      ;;
     *)
       usage
       ;;
@@ -37,30 +49,31 @@ done
 if [[ "$tool" != "claude" && "$tool" != "cursor" ]]; then
   usage
 fi
-if [[ ! "$batch" =~ ^[0-9]+$ ]]; then
+if [[ ! "$batch" =~ ^(setup|[0-9]+[a-z]?)$ ]]; then
   usage
 fi
 
 if [[ -z "$input" ]]; then
   if [[ "$tool" != "claude" ]]; then
-    echo "export-session: --input is required for --tool cursor" >&2
+    echo "export-session: --input is required for --tool cursor. Prefer --input." >&2
     exit 2
   fi
   repo=$(pwd -P)
-  encoded=${repo//[\/.]/-}
+  encoded=$(printf '%s' "$repo" | sed 's/[^A-Za-z0-9]/-/g')
   search_dir="${HOME}/.claude/projects/${encoded}"
   if [[ ! -d "$search_dir" ]]; then
-    echo "export-session: no Claude project folder at the encoded repo path" >&2
+    echo "export-session: no Claude project folder at the encoded repo path. Prefer --input." >&2
     exit 1
   fi
   shopt -s nullglob
   candidates=("$search_dir"/*.jsonl)
   shopt -u nullglob
   if [[ "${#candidates[@]}" -eq 0 ]]; then
-    echo "export-session: no jsonl files in the Claude project folder" >&2
+    echo "export-session: no jsonl files in the Claude project folder. Prefer --input." >&2
     exit 1
   fi
   input=$(ls -1t "${candidates[@]}" | head -n 1)
+  echo "export-session: using the newest Claude jsonl. Prefer --input when more than one session is open." >&2
 fi
 
 if [[ ! -f "$input" ]]; then
@@ -69,10 +82,31 @@ if [[ ! -f "$input" ]]; then
 fi
 
 day=$(date -u +%Y-%m-%d)
-out="agent-sessions/${day}_batch-${batch}_${tool}.jsonl"
-mkdir -p agent-sessions
+mkdir -p "$out_dir"
+out="${out_dir}/${day}_batch-${batch}_${tool}.jsonl"
+suffix=2
+while [[ -e "$out" ]]; do
+  out="${out_dir}/${day}_batch-${batch}_${tool}_${suffix}.jsonl"
+  suffix=$((suffix + 1))
+done
 
-INPUT_PATH="$input" OUTPUT_PATH="$out" HOME_DIR="${HOME}" python3 - <<'PY'
+account_name=$(id -un)
+account_dash=${account_name//_/-}
+host_name=$(hostname -s 2>/dev/null || hostname)
+extra_ids_file=""
+if [[ -f var/redact-extra.txt ]]; then
+  extra_ids_file="var/redact-extra.txt"
+fi
+
+INPUT_PATH="$input" \
+OUTPUT_PATH="$out" \
+HOME_DIR="${HOME}" \
+REPO_ROOT="$(pwd -P)" \
+ACCOUNT_NAME="$account_name" \
+ACCOUNT_DASH="$account_dash" \
+HOST_NAME="$host_name" \
+EXTRA_IDS_FILE="$extra_ids_file" \
+python3 - <<'PY'
 import json
 import os
 import re
@@ -81,29 +115,68 @@ import sys
 src = os.environ["INPUT_PATH"]
 dst = os.environ["OUTPUT_PATH"]
 home = os.environ.get("HOME_DIR", "")
+repo = os.environ.get("REPO_ROOT", "")
+account = os.environ.get("ACCOUNT_NAME", "")
+account_dash = os.environ.get("ACCOUNT_DASH", "")
+host = os.environ.get("HOST_NAME", "")
+extra_path = os.environ.get("EXTRA_IDS_FILE", "")
+
+extra_ids = []
+if extra_path:
+    with open(extra_path, encoding="utf-8") as handle:
+        for raw in handle.read().split("\n"):
+            line = raw.strip()
+            if line and not line.startswith("#"):
+                extra_ids.append(line)
+extra_ids.sort(key=len, reverse=True)
 
 secret_re = re.compile(
     r"(?:(?<![A-Za-z0-9])(?:sk-|xai-)[A-Za-z0-9_\-]{20,}"
-    r"|(?<![A-Za-z0-9])ghp_[A-Za-z0-9]{20,}"
+    r"|(?<![A-Za-z0-9])gh[opsru]_[A-Za-z0-9]{20,}"
     r"|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,})"
 )
 email_re = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 bc_re = re.compile(r"bc-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]+)*")
 uuid_re = re.compile(
-    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+    r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+    r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
 )
+node_re = re.compile(r"MDQ6[A-Za-z0-9+/]{8,}={0,2}|U_kg[A-Za-z0-9_\-]{8,}")
+enc_re = re.compile(r"%2[Ff](?:Users|home)%2[Ff][A-Za-z0-9][^\s]*")
 path_re = re.compile(r"/(?:Users|home)/[A-Za-z0-9][^\s]*")
+folder_re = re.compile(r"-(?:Users|home)-[A-Za-z0-9._]+-")
 
 
-def redact_text(text: str) -> str:
+def replace_user(text, needle):
+    if not needle or len(needle) < 2:
+        return text
+    return text.replace(needle, "<user>")
+
+
+def redact_text(text):
     text = secret_re.sub("<secret>", text)
     text = email_re.sub("<email>", text)
     text = bc_re.sub("<id>", text)
     text = uuid_re.sub("<id>", text)
+    text = node_re.sub("<id>", text)
+    for literal in extra_ids:
+        text = text.replace(literal, "<id>")
+    if repo and repo not in ("/", ""):
+        text = text.replace(repo + "/", "./")
+        if text == repo:
+            text = "."
+    text = enc_re.sub("<path>", text)
     text = path_re.sub("<path>", text)
-    if home and home not in ("/", "") and home in text:
-        home_path = re.escape(home) + r"(?:/[^\s]*)?"
-        text = re.sub(home_path, "<path>", text)
+    if home and home not in ("/", "") and home != repo:
+        text = re.sub(re.escape(home) + r"(?:/[^\s]*)?", "<path>", text)
+    text = folder_re.sub("-<path>-", text)
+    needles = []
+    for needle in (account, account_dash, host):
+        if needle and needle not in needles:
+            needles.append(needle)
+    needles.sort(key=len, reverse=True)
+    for needle in needles:
+        text = replace_user(text, needle)
     return text
 
 
@@ -120,21 +193,29 @@ def redact(value):
     return value
 
 
-with open(src, encoding="utf-8") as handle:
-    raw_lines = handle.read().splitlines()
+def split_lines(path):
+    with open(path, encoding="utf-8", newline="\n") as handle:
+        data = handle.read()
+    parts = data.split("\n")
+    if parts and parts[-1] == "":
+        parts.pop()
+    return parts
+
 
 written = 0
-with open(dst, "w", encoding="utf-8") as handle:
-    for line_no, raw in enumerate(raw_lines, start=1):
+with open(dst, "w", encoding="utf-8", newline="\n") as handle:
+    for line_no, raw in enumerate(split_lines(src), start=1):
         if not raw.strip():
             continue
         try:
             obj = json.loads(raw)
         except json.JSONDecodeError as exc:
-            print(f"export-session: input line {line_no} is not valid JSON ({exc})", file=sys.stderr)
+            print(
+                "export-session: input line {0} is not valid JSON ({1})".format(line_no, exc),
+                file=sys.stderr,
+            )
             sys.exit(1)
-        redacted = redact(obj)
-        encoded = json.dumps(redacted, ensure_ascii=False)
+        encoded = json.dumps(redact(obj), ensure_ascii=False, separators=(",", ":"))
         json.loads(encoded)
         handle.write(encoded + "\n")
         written += 1
@@ -149,19 +230,26 @@ import json
 import sys
 
 path = sys.argv[1]
-with open(path, encoding="utf-8") as handle:
-    for line_no, line in enumerate(handle, start=1):
-        if not line.strip():
-            print(f"export-session: output line {line_no} is empty", file=sys.stderr)
-            sys.exit(1)
-        try:
-            json.loads(line)
-        except json.JSONDecodeError as exc:
-            print(f"export-session: output line {line_no} is not valid JSON ({exc})", file=sys.stderr)
-            sys.exit(1)
+with open(path, encoding="utf-8", newline="\n") as handle:
+    data = handle.read()
+parts = data.split("\n")
+if parts and parts[-1] == "":
+    parts.pop()
+for line_no, line in enumerate(parts, start=1):
+    if not line.strip():
+        print("export-session: output line {0} is empty".format(line_no), file=sys.stderr)
+        sys.exit(1)
+    try:
+        json.loads(line)
+    except json.JSONDecodeError as exc:
+        print(
+            "export-session: output line {0} is not valid JSON ({1})".format(line_no, exc),
+            file=sys.stderr,
+        )
+        sys.exit(1)
 PY
 
-scripts/check-redaction.sh "$out"
+"$BASH" scripts/check-redaction.sh "$out"
 
 if command -v gitleaks >/dev/null 2>&1; then
   if gitleaks dir --help >/dev/null 2>&1; then
@@ -169,16 +257,20 @@ if command -v gitleaks >/dev/null 2>&1; then
   elif gitleaks detect --help >/dev/null 2>&1; then
     gitleaks detect --no-git --source "$out" --redact
   else
-    echo "notice: gitleaks is installed but has no dir or detect scanner; skipping" >&2
+    echo "export-session: gitleaks has no dir or detect scanner" >&2
+    exit 1
   fi
+elif [[ "$allow_no_gitleaks" -eq 1 ]]; then
+  echo "notice: gitleaks is not installed; continuing because --allow-no-gitleaks was set" >&2
 else
-  echo "notice: gitleaks is not installed; skipping secret scan of the export" >&2
+  echo "export-session: gitleaks is not installed" >&2
+  exit 1
 fi
 
 count_placeholder() {
   local placeholder=$1
   local n
-  n=$(grep -o -F "$placeholder" "$out" | wc -l)
+  n=$(grep -o -F -- "$placeholder" "$out" | wc -l)
   n=${n//[[:space:]]/}
   printf '%s: %s\n' "$placeholder" "$n"
 }
@@ -187,4 +279,5 @@ count_placeholder "<path>"
 count_placeholder "<email>"
 count_placeholder "<id>"
 count_placeholder "<secret>"
+count_placeholder "<user>"
 echo "wrote=${out}"
