@@ -1,1 +1,6 @@
 /target
+Cargo.lock
+/data
+*.log
+.env
+.DS_Store
