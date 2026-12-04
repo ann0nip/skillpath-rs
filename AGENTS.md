@@ -19,15 +19,11 @@ Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
 
 ## Git Identity (MANDATORY)
 
-Every commit MUST have:
-- Author AND committer name: "Juan Martin Gimenez"
-- Author AND committer email: 2248100+ann0nip@users.noreply.github.com
+Every commit MUST have the developer as both author and committer.
+Use the name and noreply address already on this branch. Copy them from `git log`.
+Never write that address into a file.
 
-Set before first commit:
-```bash
-git config user.name "Juan Martin Gimenez"
-git config user.email "2248100+ann0nip@users.noreply.github.com"
-```
+Set both before the first commit.
 
 Verify every commit:
 ```bash
