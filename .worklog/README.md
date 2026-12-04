@@ -97,6 +97,20 @@ The first command should list the commits for that decision. The second should s
 - **Commits:** `556acca`, `f7c02f7`, `4b20aea`, `4786f6c`, `2ffeb22`
 - **Looking back:** Too early to assess. No domain code follows this design yet.
 
+---
+
+### D5. Automated guards
+
+- **When:** day 1
+- **Area:** process
+- **Context:** History cannot be rewritten, so a leaked path, email, token, or a work log that drifts from its commits has to fail before it is pushed.
+- **Options considered:** A manual checklist before each push; CI jobs plus a pre-commit hook and a scripted session export.
+- **Choice:** CI gates, a redaction scan, a work log lint, and scripted session export. The hook runs the fast checks locally.
+- **Why:** A checklist is easy to skip. The scripts fail the commit and the PR when a guard breaks, and session files are redacted the same way every time.
+- **Agent's role:** The developer asked for these guards. The agent wrote the scripts, the workflow, the hook, and the export.
+- **Commits:**
+- **Looking back:** Too early to assess.
+
 ## Anything else
 
 Optional: known limitations, shortcuts you took because of the five-day window, or what you'd build next.
