@@ -1,0 +1,38 @@
+{% extends "layout.html" %}
+{% block content %}
+<h1>{{ title }}</h1>
+{% if !has_profile %}
+  <p>Pick a goal and how much time you have. Skills come next, one at a time.</p>
+  <form method="post" action="/profile">
+    {% include "goal_fields.html" %}
+    {% include "availability_fields.html" %}
+    <button type="submit">Save profile</button>
+  </form>
+{% else %}
+  <p class="hint">{{ hint }}</p>
+  {{ live|safe }}
+  <h2>Availability</h2>
+  <form method="post" action="/profile/availability">
+    {% include "availability_fields.html" %}
+    <button type="submit">Save availability</button>
+  </form>
+  <h2>Goal</h2>
+  <form method="post" action="/profile/goal">
+    {% include "goal_fields.html" %}
+    {% if has_plan %}
+      <input type="hidden" name="revision_id" value="{{ revision_id }}">
+    {% endif %}
+    <button type="submit">Change goal</button>
+  </form>
+  {% if has_plan %}
+    <form method="post" action="/plan/update">
+      <input type="hidden" name="revision_id" value="{{ revision_id }}">
+      <button type="submit">Update my path</button>
+    </form>
+  {% else %}
+    <form method="post" action="/plan">
+      <button type="submit">Build my path</button>
+    </form>
+  {% endif %}
+{% endif %}
+{% endblock %}

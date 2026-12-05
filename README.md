@@ -10,9 +10,11 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 - ✅ Cargo crate skeleton with axum server
 - ✅ Health endpoint
 
-**Domain core:** `main` loads a `Catalog` from the embedded JSON. Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. No pages yet. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
+**Domain core:** `main` loads a `Catalog` from the embedded JSON. Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
 
-**Next:** The rules-only UI, then the LLM advisor.
+**Rules-only UI:** Profile, gap, learning path, and today. Saving a skill updates the gap and leaves the plan until you update it. No LLM calls.
+
+**Next:** The LLM advisor.
 
 ## Stack Choice
 
@@ -29,11 +31,14 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 ## Running Locally
 
 ```bash
-# Run the server
+# Rules only. Loads var/ when it already exists.
 cargo run
 
-# Server starts on http://localhost:3000
+# TypeScript-developer preset, goal rust-backend, Today on /
+SKILLPATH_SEED=demo cargo run
 ```
+
+The server listens on `http://127.0.0.1:3000`. Leave `LLM_API_KEY` unset: the banner says "LLM not configured, running on rules", and profile, gap, path, and today still work.
 
 ## Configuration
 
@@ -70,7 +75,7 @@ cargo test
 ### Health Check
 
 ```bash
-curl http://localhost:3000/health
+curl http://127.0.0.1:3000/health
 ```
 
 **Response:**
@@ -94,7 +99,10 @@ curl http://localhost:3000/health
 │   ├── lib.rs           # Library root
 │   ├── config.rs        # Environment variables, read once at startup
 │   ├── domain/          # Catalog, gap, plan, revisions, and semantic diff
+│   ├── web/             # Pages, handlers, and JSON storage
 │   └── llm/             # LLM advisor (empty for now)
+├── templates/           # Askama pages
+├── assets/              # Vendored htmx
 ├── docs/                # Challenge docs from starter kit
 ├── .worklog/            # Decision log (judged artifact)
 └── AGENTS.md            # Agent instructions

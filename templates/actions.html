@@ -1,0 +1,17 @@
+<div id="today-actions">
+  {% if started %}
+    <p class="started">Started. Mark it done when you finish.</p>
+  {% else %}
+    <button type="button" class="secondary" hx-get="/today/start" hx-target="#today-actions" hx-swap="outerHTML">Start</button>
+  {% endif %}
+  <form method="post" action="/today/done">
+    <input type="hidden" name="revision_id" value="{{ revision_id }}">
+    <button type="submit">Done</button>
+  </form>
+  {% if show_cant %}
+    <form method="post" action="/today/cant">
+      <input type="hidden" name="revision_id" value="{{ revision_id }}">
+      <button type="submit" class="secondary">Can't today</button>
+    </form>
+  {% endif %}
+</div>

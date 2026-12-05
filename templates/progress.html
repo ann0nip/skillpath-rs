@@ -1,0 +1,41 @@
+{% extends "layout.html" %}
+{% block content %}
+<h1>Progress</h1>
+{% if !has_plan %}
+  <p>Build a path from the home page first.</p>
+{% else %}
+  <p class="remaining">Remaining: {{ remaining }} min · Finishes {{ eta }}</p>
+  <section>
+    <h2>Done</h2>
+    {% if done.len() == 0 %}
+      <p>Nothing finished yet.</p>
+    {% else %}
+      <ul>
+        {% for item in done %}
+          <li>{{ item }}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </section>
+  <section>
+    <h2>Next</h2>
+    {% if show_next %}
+      <p>{{ next }}</p>
+    {% else %}
+      <p>Nothing left.</p>
+    {% endif %}
+  </section>
+  <section>
+    <h2>Later</h2>
+    {% if later.len() == 0 %}
+      <p>Nothing waiting after that.</p>
+    {% else %}
+      <ul>
+        {% for item in later %}
+          <li>{{ item }}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,59 @@
+<div id="profile-live">
+  {% if show_error %}
+    <p class="error" role="alert">{{ error }}</p>
+  {% endif %}
+  <section>
+    <h2>Your skills</h2>
+    {% if skills.len() == 0 %}
+      <p>No skills yet. Add one you already know.</p>
+    {% else %}
+      <ul>
+        {% for skill in skills %}
+          <li class="profile-skill">
+            <strong>{{ skill.name }}</strong>
+            <span>{{ skill.level }}</span>
+            <span>{{ skill.years }}</span>
+            <span>{{ skill.origin }}</span>
+            <form method="post" action="/profile/skill/remove" hx-post="/profile/skill/remove" hx-target="#profile-live" hx-swap="outerHTML">
+              <input type="hidden" name="skill_id" value="{{ skill.id }}">
+              <button type="submit" class="secondary">Remove</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    <form method="post" action="/profile/skill" hx-post="/profile/skill" hx-target="#profile-live" hx-swap="outerHTML">
+      <label>Skill
+        <select name="skill_id">
+          {% for option in options %}
+            <option value="{{ option.id }}">{{ option.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Level
+        <select name="level">
+          <option value="aware">Aware</option>
+          <option value="working" selected>Working</option>
+          <option value="fluent">Fluent</option>
+        </select>
+      </label>
+      <label>Years (optional)
+        <input name="years" inputmode="numeric" autocomplete="off">
+      </label>
+      <button type="submit">Save skill</button>
+    </form>
+  </section>
+  <section id="gap">
+    <h2>Gap</h2>
+    <p>Still to cover for {{ goal_name }}.</p>
+    {% if gap.len() == 0 %}
+      <p>Nothing is missing for this goal.</p>
+    {% else %}
+      <ul>
+        {% for item in gap %}
+          <li class="gap-skill">{{ item.name }} — {{ item.detail }}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </section>
+</div>

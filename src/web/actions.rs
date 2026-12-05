@@ -1,0 +1,348 @@
+//! One function per user action. Handlers only parse the form and render.
+
+use super::error::AppError;
+use super::store::Memory;
+use super::AppState;
+use crate::domain::{
+    complete_block, initial_revision, next_block, replan_goal, replan_missed_day, Availability,
+    Level, Origin, Profile, ProfileSkill, RevisionLog,
+};
+use chrono::NaiveDate;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Apply {
+    Saved,
+    Changed,
+    Stale,
+    Unchanged,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct ProfileForm {
+    pub goal_id: String,
+    pub minutes_per_day: u16,
+    pub days_per_week: u8,
+    pub target_date: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SkillForm {
+    pub skill_id: u32,
+    pub level: String,
+    pub years: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct RemoveForm {
+    pub skill_id: u32,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct AvailabilityForm {
+    pub minutes_per_day: u16,
+    pub days_per_week: u8,
+    pub target_date: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct GoalForm {
+    pub goal_id: String,
+    pub revision_id: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct RevisionForm {
+    pub revision_id: u64,
+}
+
+pub fn create_profile(state: &AppState, form: ProfileForm) -> Result<(), AppError> {
+    let goal = state
+        .catalog
+        .goal(&form.goal_id)
+        .ok_or(AppError::UnknownGoal)?
+        .clone();
+    let availability = availability(form.minutes_per_day, form.days_per_week, form.target_date)?;
+    state.store.edit(|memory| {
+        if memory.profile.is_some() {
+            return Err(AppError::Form("A profile is already saved."));
+        }
+        memory.profile = Some(Profile {
+            skills: Vec::new(),
+            availability,
+            goal_id: goal.id.clone(),
+        });
+        Ok(())
+    })
+}
+
+pub fn save_skill(state: &AppState, form: SkillForm) -> Result<(), AppError> {
+    let skill_id = state
+        .catalog
+        .skill_id(form.skill_id)
+        .ok_or(AppError::UnknownSkill)?;
+    let level = level(&form.level)?;
+    let years = years(form.years)?;
+    state.store.edit(|memory| {
+        let Some(profile) = memory.profile.as_mut() else {
+            return Err(AppError::Form("Save a profile first."));
+        };
+        if let Some(existing) = profile
+            .skills
+            .iter_mut()
+            .find(|skill| skill.skill_id == skill_id)
+        {
+            existing.level = level;
+            existing.years = years;
+            existing.origin = Origin::User;
+        } else {
+            profile.skills.push(ProfileSkill {
+                skill_id,
+                level,
+                years,
+                origin: Origin::User,
+            });
+        }
+        profile.skills.sort_by_key(|skill| skill.skill_id);
+        Ok(())
+    })
+}
+
+pub fn remove_skill(state: &AppState, form: RemoveForm) -> Result<(), AppError> {
+    let skill_id = state
+        .catalog
+        .skill_id(form.skill_id)
+        .ok_or(AppError::UnknownSkill)?;
+    state.store.edit(|memory| {
+        let Some(profile) = memory.profile.as_mut() else {
+            return Err(AppError::Form("Save a profile first."));
+        };
+        profile.skills.retain(|skill| skill.skill_id != skill_id);
+        Ok(())
+    })
+}
+
+pub fn save_availability(state: &AppState, form: AvailabilityForm) -> Result<(), AppError> {
+    let availability = availability(form.minutes_per_day, form.days_per_week, form.target_date)?;
+    state.store.edit(|memory| {
+        let Some(profile) = memory.profile.as_mut() else {
+            return Err(AppError::Form("Save a profile first."));
+        };
+        profile.availability = availability;
+        Ok(())
+    })
+}
+
+pub fn set_goal(state: &AppState, form: GoalForm) -> Result<Apply, AppError> {
+    let goal = state
+        .catalog
+        .goal(&form.goal_id)
+        .ok_or(AppError::UnknownGoal)?
+        .clone();
+    let catalog = state.catalog.clone();
+    let block = state.config.block_minutes;
+    let clock = state.clock.clone();
+    state.store.edit(|memory| {
+        if memory.profile.is_none() {
+            return Err(AppError::Form("Save a profile first."));
+        }
+        if memory.log.is_none() {
+            set_profile_goal(memory, goal.id.clone());
+            return Ok(Apply::Saved);
+        }
+        let Some(revision_id) = form.revision_id else {
+            return Err(AppError::Form("Missing revision."));
+        };
+        let Some(latest) = latest(memory) else {
+            return Err(AppError::Store);
+        };
+        if latest.id.0 != revision_id {
+            return Ok(Apply::Stale);
+        }
+        if latest.goal_id == goal.id {
+            set_profile_goal(memory, goal.id.clone());
+            return Ok(Apply::Saved);
+        }
+        let profile = memory
+            .profile
+            .clone()
+            .ok_or(AppError::Form("Save a profile first."))?;
+        let revision = replan_goal(&latest, &profile, &goal, &catalog, block, clock.as_ref())?;
+        set_profile_goal(memory, goal.id.clone());
+        memory
+            .log
+            .as_mut()
+            .ok_or(AppError::Store)?
+            .record(revision)?;
+        Ok(Apply::Changed)
+    })
+}
+
+pub fn build_plan(state: &AppState) -> Result<Apply, AppError> {
+    let catalog = state.catalog.clone();
+    let block = state.config.block_minutes;
+    let clock = state.clock.clone();
+    state.store.edit(|memory| {
+        if memory.log.is_some() {
+            return Ok(Apply::Unchanged);
+        }
+        let profile = memory
+            .profile
+            .clone()
+            .ok_or(AppError::Form("Save a profile first."))?;
+        let goal = catalog
+            .goal(profile.goal_id.as_str())
+            .ok_or(AppError::UnknownGoal)?
+            .clone();
+        let revision = initial_revision(&profile, &goal, &catalog, block, clock.as_ref())?;
+        memory.log = Some(RevisionLog::start(revision)?);
+        Ok(Apply::Changed)
+    })
+}
+
+pub fn update_path(state: &AppState, form: RevisionForm) -> Result<Apply, AppError> {
+    let catalog = state.catalog.clone();
+    let block = state.config.block_minutes;
+    let clock = state.clock.clone();
+    state.store.edit(|memory| {
+        let Some(latest) = latest(memory) else {
+            return Err(AppError::Form("Build a path first."));
+        };
+        if latest.id.0 != form.revision_id {
+            return Ok(Apply::Stale);
+        }
+        let profile = memory
+            .profile
+            .clone()
+            .ok_or(AppError::Form("Save a profile first."))?;
+        let goal = catalog
+            .goal(latest.goal_id.as_str())
+            .ok_or(AppError::UnknownGoal)?
+            .clone();
+        let revision = replan_goal(&latest, &profile, &goal, &catalog, block, clock.as_ref())?;
+        set_profile_goal(memory, goal.id.clone());
+        memory
+            .log
+            .as_mut()
+            .ok_or(AppError::Store)?
+            .record(revision)?;
+        Ok(Apply::Changed)
+    })
+}
+
+pub fn mark_done(state: &AppState, form: RevisionForm) -> Result<Apply, AppError> {
+    let clock = state.clock.clone();
+    state.store.edit(|memory| {
+        let Some(latest) = latest(memory) else {
+            return Err(AppError::Form("Build a path first."));
+        };
+        if latest.id.0 != form.revision_id {
+            return Ok(Apply::Stale);
+        }
+        let profile = memory
+            .profile
+            .clone()
+            .ok_or(AppError::Form("Save a profile first."))?;
+        let Some(next) = next_block(&latest.plan) else {
+            return Err(AppError::Form("Nothing left to mark done."));
+        };
+        let revision = complete_block(
+            &latest,
+            next.step.skill_id,
+            next.block.part,
+            &profile,
+            clock.as_ref(),
+        )?;
+        memory
+            .log
+            .as_mut()
+            .ok_or(AppError::Store)?
+            .record(revision)?;
+        Ok(Apply::Changed)
+    })
+}
+
+pub fn cant_today(state: &AppState, form: RevisionForm) -> Result<Apply, AppError> {
+    let clock = state.clock.clone();
+    state.store.edit(|memory| {
+        let Some(latest) = latest(memory) else {
+            return Err(AppError::Form("Build a path first."));
+        };
+        if latest.id.0 != form.revision_id {
+            return Ok(Apply::Stale);
+        }
+        let profile = memory
+            .profile
+            .clone()
+            .ok_or(AppError::Form("Save a profile first."))?;
+        let revision = replan_missed_day(&latest, &profile, clock.as_ref())?;
+        memory
+            .log
+            .as_mut()
+            .ok_or(AppError::Store)?
+            .record(revision)?;
+        Ok(Apply::Changed)
+    })
+}
+
+fn latest(memory: &Memory) -> Option<crate::domain::PlanRevision> {
+    memory.log.as_ref()?.latest().cloned()
+}
+
+fn set_profile_goal(memory: &mut Memory, goal_id: crate::domain::GoalId) {
+    if let Some(profile) = memory.profile.as_mut() {
+        profile.goal_id = goal_id;
+    }
+}
+
+fn availability(
+    minutes_per_day: u16,
+    days_per_week: u8,
+    target_date: Option<String>,
+) -> Result<Availability, AppError> {
+    if minutes_per_day == 0 {
+        return Err(crate::domain::PlanError::NoDailyMinutes.into());
+    }
+    if !(1..=7).contains(&days_per_week) {
+        return Err(crate::domain::PlanError::BadDaysPerWeek.into());
+    }
+    Ok(Availability {
+        minutes_per_day,
+        days_per_week,
+        target_date: date(target_date)?,
+    })
+}
+
+fn date(raw: Option<String>) -> Result<Option<NaiveDate>, AppError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| AppError::Form("The target date must be a real date."))
+}
+
+fn years(raw: Option<String>) -> Result<Option<u16>, AppError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    raw.parse()
+        .map(Some)
+        .map_err(|_| AppError::Form("Years must be a whole number."))
+}
+
+fn level(raw: &str) -> Result<Level, AppError> {
+    match raw {
+        "aware" => Ok(Level::Aware),
+        "working" => Ok(Level::Working),
+        "fluent" => Ok(Level::Fluent),
+        _ => Err(AppError::Form("Level must be aware, working, or fluent.")),
+    }
+}

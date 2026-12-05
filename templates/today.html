@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block content %}
+<h1>Today</h1>
+{% if show_diff %}{{ diff|safe }}{% endif %}
+{% if has_next %}
+  <article class="today-card" data-next-skill="{{ next_id }}" data-next-part="{{ next_part }}" data-remaining="{{ remaining }}">
+    <p class="kicker">Next block</p>
+    <h2>{{ next_name }}</h2>
+    <p>{{ next_action }} · {{ next_block }} · {{ next_minutes }} min</p>
+    <p>{{ next_reason }}</p>
+    {{ actions|safe }}
+  </article>
+{% else %}
+  <p>Nothing left on this path.</p>
+{% endif %}
+<p class="remaining">Remaining: {{ remaining }} min</p>
+<p>Finishes {{ eta }}</p>
+<p><a href="/progress">Progress overview</a></p>
+{% endblock %}

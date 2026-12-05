@@ -110,7 +110,6 @@ impl Store {
         self.replace(memory)
     }
 
-    #[allow(dead_code)] // The page actions call this once they land.
     pub(super) fn edit<T>(
         &self,
         f: impl FnOnce(&mut Memory) -> Result<T, AppError>,
