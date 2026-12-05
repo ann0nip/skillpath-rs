@@ -27,7 +27,8 @@ keyed_input=$(mktemp)
 keyed_dir=$(mktemp -d)
 cut_input=$(mktemp)
 cut_report=$(mktemp)
-trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir"' EXIT
+case_input=$(mktemp)
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir"' EXIT
 
 users_prefix='/Users/'
 home_prefix='/home/'
@@ -287,6 +288,37 @@ if command -v gitleaks >/dev/null 2>&1; then
     exit 1
   fi
 
+  # The default rules must report exactly the given match, or the case does not
+  # reach the allowlist and proves nothing.
+  expect_default_match() {
+    : > "$cut_report"
+    env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML gitleaks dir "$2" --no-banner \
+      --report-format json --report-path "$cut_report" >/dev/null 2>&1 || true
+    python3 - "$cut_report" "$3" "$1" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    matches = [finding.get("Match") for finding in json.load(handle)]
+if matches != [sys.argv[2]]:
+    print("session export test: the default rules did not report {0} as expected".format(sys.argv[3]), file=sys.stderr)
+    sys.exit(1)
+PY
+  }
+  # A must-fail case: the repo config must still report the file (exit 1).
+  expect_repo_hit() {
+    local status
+    if gitleaks dir "$2" --no-banner --config .gitleaks.toml >/dev/null 2>&1; then
+      status=0
+    else
+      status=$?
+    fi
+    if [[ "$status" -ne 1 ]]; then
+      echo "session export test: $1 was not a hit with the repo config (exit ${status})" >&2
+      exit 1
+    fi
+  }
+
   # gitleaks reads long files in chunks. A chunk that ends inside the flag name
   # after the keyword flag cuts the match there, with no closing quote. Feed that
   # exact match at the end of a file without a newline: the default rules must
@@ -294,34 +326,59 @@ if command -v gitleaks >/dev/null 2>&1; then
   flag_a='oauth-2025-04-20'
   flag_cut='juniper-cobalt-2025-'
   printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s' "$flag_a" "$flag_cut" > "$cut_input"
-  env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML gitleaks dir "$cut_input" --no-banner \
-    --report-format json --report-path "$cut_report" >/dev/null 2>&1 || true
-  python3 - "$cut_report" "${flag_a}\",\"${flag_cut}" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as handle:
-    matches = [finding.get("Match") for finding in json.load(handle)]
-if matches != [sys.argv[2]]:
-    print("session export test: the default rules did not report the cut-off match", file=sys.stderr)
-    sys.exit(1)
-PY
+  expect_default_match "the cut-off flag name" "$cut_input" "${flag_a}\",\"${flag_cut}"
   if ! gitleaks dir "$cut_input" --no-banner --config .gitleaks.toml >/dev/null 2>&1; then
     echo "session export test: the repo config flagged the cut-off beta flag" >&2
     exit 1
   fi
-  # The cut-off form allows lowercase letters, digits and hyphens only. A cut-off
-  # value with an uppercase letter is still a hit.
+  # The cut-off form must look like a flag name. A cut-off value with an
+  # uppercase letter is still a hit.
   printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s%s' "$flag_a" "$gk1" "$gk2" > "$cut_input"
-  if gitleaks dir "$cut_input" --no-banner --config .gitleaks.toml >/dev/null 2>&1; then
-    mixed_status=0
-  else
-    mixed_status=$?
-  fi
-  if [[ "$mixed_status" -ne 1 ]]; then
-    echo "session export test: a cut-off mixed-case value was not a hit (exit ${mixed_status})" >&2
-    exit 1
-  fi
+  expect_repo_hit "a cut-off mixed-case value" "$cut_input"
+  # The same holds for a value built like a flag name, so the lowercase-only
+  # pieces are tested on their own.
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","Juniper-Cobalt-2025-' "$flag_a" > "$cut_input"
+  expect_repo_hit "a cut-off flag-shaped value with uppercase letters" "$cut_input"
+
+  # A 40-character lowercase hex value, built from pieces so this file holds no
+  # literal of that shape.
+  hx1='f86d0818'
+  hx2='84c7d659'
+  hx3='a2feaa0c'
+  hx4='55ad015a'
+  hx5='3bf4f1bc'
+  hex40="${hx1}${hx2}${hx3}${hx4}${hx5}"
+  # On a long line with no whitespace, gitleaks cuts the chunk at byte 125,000.
+  # Start the hex value 20 bytes before that, right after the keyword flag: the
+  # default rules report the cut match, and the repo config must too.
+  python3 - "$case_input" "$flag_a" "$hex40" <<'PY'
+import sys
+
+path, flag, value = sys.argv[1], sys.argv[2], sys.argv[3]
+start = 125000 - 20
+head = '{"type":"request","pad":"'
+tail = '","params":{"betas":["claude-code-20250219","' + flag + '","'
+line = head + "x" * (start - len(head) - len(tail)) + tail + value + '"]}}\n'
+if line.index(value) != start:
+    print("session export test: the hex value is not at byte {0}".format(start), file=sys.stderr)
+    sys.exit(1)
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write(line)
+PY
+  expect_default_match "the hex value cut at byte 125,000" "$case_input" "${flag_a}\",\"${hx1}${hx2}${hx3:0:4}"
+  expect_repo_hit "the hex value cut at byte 125,000" "$case_input"
+  # A raw newline right after the value: gitleaks drops it from the match, so
+  # the match also ends without a closing quote.
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s\n' "$flag_a" "$hex40" > "$case_input"
+  expect_default_match "the hex value before a newline" "$case_input" "${flag_a}\",\"${hex40}"
+  expect_repo_hit "the hex value before a newline" "$case_input"
+  # With a closing quote the first regex applies. It must not pass a mixed-case
+  # value, even one that ends in a date, or a lowercase hex value that does not
+  # end in a date.
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s%s%s%s-2025-07-21"]}}\n' "$flag_a" "$gk1" "$gk2" "$gk3" "$gk4" > "$case_input"
+  expect_repo_hit "a closed mixed-case value" "$case_input"
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s"]}}\n' "$flag_a" "$hex40" > "$case_input"
+  expect_repo_hit "a closed hex value with no date" "$case_input"
   echo "session export test: beta-flag allowlist ok"
 else
   echo "notice: gitleaks is not installed; skipping the beta-flag allowlist tests" >&2

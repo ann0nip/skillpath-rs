@@ -8,8 +8,14 @@
 #
 # gitleaks reads long files in chunks. When a chunk ends inside the second flag
 # name, the match stops there without its closing quote. The second regex
-# covers that: a dated flag name, then a cut-off one of lowercase letters,
-# digits and hyphens, with nothing after it.
+# covers that: a dated flag name, then a cut-off one built like a flag name, with
+# nothing after it. It starts with up to 12 lowercase letters, and every later
+# piece is a hyphen and up to 12 lowercase letters or digits. A cut-off hex or
+# base64 token has no hyphens, so it does not fit and is still reported.
+#
+# Accepted limit: the first regex cannot tell a flag name from a lowercase,
+# hyphenated value that ends in a date. Such a value, in valid JSON right after
+# a dated name that contains a keyword, passes.
 
 [extend]
 useDefault = true
@@ -20,5 +26,5 @@ targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = [
   '''^[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})","[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})"$''',
-  '''^[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})","[a-z][a-z0-9-]*$''',
+  '''^[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})","[a-z]{1,12}(?:-[a-z0-9]{0,12})*$''',
 ]
