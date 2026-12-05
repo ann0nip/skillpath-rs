@@ -53,17 +53,25 @@ pub fn diff(before: &Plan, after: &Plan) -> PlanDiff {
         .map(|(index, step)| (step.skill_id, index))
         .collect();
 
+    // A finished step is not part of the order. Leaving it in the shared
+    // sequence makes the neighbour look moved when the two swap places.
+    let mut finished = BTreeSet::new();
+    for step in before.steps.iter().chain(after.steps.iter()) {
+        if step.is_done() {
+            finished.insert(step.skill_id);
+        }
+    }
     let shared_before: Vec<SkillId> = before
         .steps
         .iter()
         .map(|step| step.skill_id)
-        .filter(|id| new_at.contains_key(id))
+        .filter(|id| new_at.contains_key(id) && !finished.contains(id))
         .collect();
     let shared_after: Vec<SkillId> = after
         .steps
         .iter()
         .map(|step| step.skill_id)
-        .filter(|id| old_at.contains_key(id))
+        .filter(|id| old_at.contains_key(id) && !finished.contains(id))
         .collect();
     // A shift caused by an insert or by one real move is not itself a move.
     // Only steps outside one longest common subsequence of the shared order are.
@@ -426,6 +434,29 @@ mod tests {
                 skill_id: SkillId(4),
                 places: -3,
             }
+        );
+    }
+
+    #[test]
+    fn swapping_past_a_done_step_reports_no_moves() {
+        let mut done = step(1, Action::Learn, 40);
+        done.done_blocks = 1;
+        let before = make_plan(
+            vec![done.clone(), step(2, Action::Learn, 40)],
+            80,
+            date(2026, 12, 9),
+        );
+        let after = make_plan(
+            vec![step(2, Action::Learn, 40), done],
+            80,
+            date(2026, 12, 9),
+        );
+        let delta = diff(&before, &after);
+        assert_eq!(
+            delta.changes,
+            Vec::new(),
+            "expected no moves, got {:?}",
+            delta.changes
         );
     }
 }
