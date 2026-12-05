@@ -13,6 +13,8 @@ The absolute repo root becomes `.` before home paths are replaced, so a file ins
 
 A 64-character hex value is redacted only as the value of an `account` key, so a sha256 checksum stays.
 
+An `account` value that is an object or array inside JSON text is not rewritten by the export, and the scan then fails it.
+
 Actions run and job IDs, review and comment IDs, commit hashes and req_/msg_/toolu_ ids are kept because they are repo or request objects, not people, accounts or private sessions; use var/redact-extra.txt to drop specific IDs anyway.
 
 Examples that must not survive an export: `/Users/<name>`, `/home/<name>`, and `test@example.com`.
