@@ -50,6 +50,7 @@ The LLM client arrives in a later step. For now the LLM variables are read and c
 | `LLM_TEMPERATURE` | `0` | Sampling temperature, from 0 to 2. 0 keeps answers as repeatable as the provider allows. |
 | `LLM_JSON_MODE` | `json_object` | How the request asks for JSON: `none`, `json_object` or `json_schema`. Replies are parsed and checked either way. |
 | `SKILLPATH_BLOCK_MINUTES` | `20` | The longest study block, in minutes. A longer step is split into parts. |
+| `SKILLPATH_SEED` | none | `demo` replaces saved state with the TypeScript-developer profile, goal `rust-backend`, and a plan that starts today, so `/` opens on Today. Any other value stops startup. Unset loads `var/`. |
 
 ## Verification
 

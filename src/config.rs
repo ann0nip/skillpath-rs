@@ -12,6 +12,7 @@ pub const LLM_TIMEOUT_MS: &str = "LLM_TIMEOUT_MS";
 pub const LLM_TEMPERATURE: &str = "LLM_TEMPERATURE";
 pub const LLM_JSON_MODE: &str = "LLM_JSON_MODE";
 pub const SKILLPATH_BLOCK_MINUTES: &str = "SKILLPATH_BLOCK_MINUTES";
+pub const SKILLPATH_SEED: &str = "SKILLPATH_SEED";
 
 pub const DEFAULT_BASE_URL: &str = "https://api.x.ai/v1";
 /// A dated xAI release, so the model does not change under the app.
@@ -35,11 +36,21 @@ pub enum ConfigError {
     },
 }
 
+/// What to do with saved state at startup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seed {
+    /// Load the directory the store was given.
+    Load,
+    /// Replace saved state with the TypeScript-developer demo.
+    Demo,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub llm: LlmConfig,
     /// The longest study block. A longer step is split into parts.
     pub block_minutes: NonZeroU16,
+    pub seed: Seed,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +127,9 @@ impl Config {
                 .filter(|value| !value.is_empty())
         };
 
+        // Looked up on every call, including when an earlier value is rejected.
+        let seed_raw = get(SKILLPATH_SEED);
+
         let api_key = get(LLM_API_KEY).map(ApiKey);
 
         let base_url = match get(LLM_BASE_URL) {
@@ -172,6 +186,12 @@ impl Config {
             },
         };
 
+        let seed = match seed_raw {
+            None => Seed::Load,
+            Some(value) if value == "demo" => Seed::Demo,
+            Some(value) => return Err(invalid(SKILLPATH_SEED, value, "unset or demo")),
+        };
+
         Ok(Self {
             llm: LlmConfig {
                 api_key,
@@ -182,6 +202,7 @@ impl Config {
                 json_mode,
             },
             block_minutes,
+            seed,
         })
     }
 }
@@ -218,6 +239,13 @@ mod tests {
         assert_eq!(config.llm.temperature, 0.0);
         assert_eq!(config.llm.json_mode, JsonMode::JsonObject);
         assert_eq!(config.block_minutes.get(), 20);
+        assert_eq!(config.seed, Seed::Load);
+    }
+
+    #[test]
+    fn demo_seed_is_trimmed() {
+        let config = config_from(&[(SKILLPATH_SEED, " demo ")]).unwrap();
+        assert_eq!(config.seed, Seed::Demo);
     }
 
     #[test]
@@ -296,6 +324,8 @@ mod tests {
             (LLM_JSON_MODE, "json"),
             (SKILLPATH_BLOCK_MINUTES, "0"),
             (SKILLPATH_BLOCK_MINUTES, "-5"),
+            (SKILLPATH_SEED, "Demo"),
+            (SKILLPATH_SEED, "yes"),
         ];
         for (name, value) in cases {
             match config_from(&[(name, value)]) {
