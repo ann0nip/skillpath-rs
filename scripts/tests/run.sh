@@ -361,22 +361,27 @@ PY
   hx5='3bf4f1bc'
   hex40="${hx1}${hx2}${hx3}${hx4}${hx5}"
   # On a long line with no whitespace, gitleaks cuts the chunk at byte 125,000.
-  # Start the hex value 20 bytes before that, right after the keyword flag: the
-  # default rules report the cut match, and the repo config must too.
-  python3 - "$case_input" "$flag_a" "$hex40" <<'PY'
+  # write_cut <file> <value> <n> puts the value right after the keyword flag,
+  # with its first n characters before the cut.
+  write_cut() {
+    python3 - "$1" "$flag_a" "$2" "$3" <<'PY'
 import sys
 
-path, flag, value = sys.argv[1], sys.argv[2], sys.argv[3]
-start = 125000 - 20
+path, flag, value, before = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+start = 125000 - before
 head = '{"type":"request","pad":"'
 tail = '","params":{"betas":["claude-code-20250219","' + flag + '","'
 line = head + "x" * (start - len(head) - len(tail)) + tail + value + '"]}}\n'
 if line.index(value) != start:
-    print("session export test: the hex value is not at byte {0}".format(start), file=sys.stderr)
+    print("session export test: the value is not at byte {0}".format(start), file=sys.stderr)
     sys.exit(1)
 with open(path, "w", encoding="utf-8") as handle:
     handle.write(line)
 PY
+  }
+  # The hex value with its first 20 characters before the cut: the default
+  # rules report the cut match, and the repo config must too.
+  write_cut "$case_input" "$hex40" 20
   expect_default_match "the hex value cut at byte 125,000" "$case_input" "${flag_a}\",\"${hx1}${hx2}${hx3:0:4}"
   expect_repo_hit "the hex value cut at byte 125,000" "$case_input"
   # A raw newline right after the value: gitleaks drops it from the match, so
@@ -384,6 +389,32 @@ PY
   printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s\n' "$flag_a" "$hex40" > "$case_input"
   expect_default_match "the hex value before a newline" "$case_input" "${flag_a}\",\"${hex40}"
   expect_repo_hit "the hex value before a newline" "$case_input"
+  # Each later piece of a cut-off flag name is letters only or digits only. A
+  # word, a hyphen, then letters and digits mixed, like a prefixed token, is
+  # still a hit when the cut leaves 12 of them, the most a piece may hold.
+  lw1='q7v3k9x2'
+  lw2='m4wz8r5t'
+  lw3='n6hbj3ps'
+  write_cut "$case_input" "key-${lw1}${lw2}${lw3}" 16
+  expect_default_match "a prefixed token cut 12 characters after its hyphen" "$case_input" "${flag_a}\",\"key-${lw1}${lw2:0:4}"
+  expect_repo_hit "a prefixed token cut 12 characters after its hyphen" "$case_input"
+  # A later piece holds at most 12 letters or 8 digits. A longer one is a hit.
+  lt1='zqvkxmwr'
+  lt2='tnhbjpsy'
+  lt3='dlgcfoue'
+  write_cut "$case_input" "key-7-${lt1}${lt2}${lt3}" 22
+  expect_default_match "a later piece of 16 letters" "$case_input" "${flag_a}\",\"key-7-${lt1}${lt2}"
+  expect_repo_hit "a later piece of 16 letters" "$case_input"
+  dg1='82736451'
+  dg2='90516342'
+  write_cut "$case_input" "key-${dg1}${dg2}" 17
+  expect_default_match "a later piece of 13 digits" "$case_input" "${flag_a}\",\"key-${dg1}${dg2:0:5}"
+  expect_repo_hit "a later piece of 13 digits" "$case_input"
+  # Later pieces are lowercase, like the first one.
+  uc1='QvKxMwZr'
+  write_cut "$case_input" "key-${uc1}-20250719" 17
+  expect_default_match "an uppercase later piece" "$case_input" "${flag_a}\",\"key-${uc1}-2025"
+  expect_repo_hit "an uppercase later piece" "$case_input"
   # With a closing quote the first regex applies. It must not pass a mixed-case
   # value, even one that ends in a date, or a lowercase hex value that does not
   # end in a date.
