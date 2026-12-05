@@ -18,7 +18,8 @@ pub enum StepChange {
         action: Action,
         minutes: u16,
     },
-    /// `places` is the new index minus the old index. Positive means later.
+    /// `places` is the new index minus the old index among steps both plans
+    /// share. Inserts and removals do not count. Positive means later.
     Moved { skill_id: SkillId, places: i32 },
     ActionChanged {
         skill_id: SkillId,
@@ -69,9 +70,19 @@ pub fn diff(before: &Plan, after: &Plan) -> PlanDiff {
     let stable: BTreeSet<SkillId> = longest_common_subsequence(&shared_before, &shared_after)
         .into_iter()
         .collect();
+    let old_shared_at: BTreeMap<SkillId, usize> = shared_before
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (*id, index))
+        .collect();
+    let new_shared_at: BTreeMap<SkillId, usize> = shared_after
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (*id, index))
+        .collect();
 
     let mut changes = Vec::new();
-    for (index, step) in before.steps.iter().enumerate() {
+    for step in &before.steps {
         let Some(new_index) = new_at.get(&step.skill_id).copied() else {
             changes.push(StepChange::Removed {
                 skill_id: step.skill_id,
@@ -92,9 +103,11 @@ pub fn diff(before: &Plan, after: &Plan) -> PlanDiff {
             });
         }
         if !stable.contains(&step.skill_id) {
+            let old_shared = old_shared_at[&step.skill_id];
+            let new_shared = new_shared_at[&step.skill_id];
             changes.push(StepChange::Moved {
                 skill_id: step.skill_id,
-                places: index_delta(new_index, index),
+                places: index_delta(new_shared, old_shared),
             });
         }
     }
@@ -222,7 +235,7 @@ mod tests {
                 },
                 StepChange::Moved {
                     skill_id: SkillId(3),
-                    places: -2,
+                    places: -1,
                 },
                 StepChange::Added {
                     skill_id: SkillId(4),
@@ -299,6 +312,81 @@ mod tests {
             date(2026, 12, 9),
         );
         assert_eq!(moved_count(&diff(&before, &after)), 0);
+    }
+
+    #[test]
+    fn places_count_only_steps_both_plans_share() {
+        let before = make_plan(
+            vec![step(1, Action::Learn, 10), step(2, Action::Learn, 10)],
+            20,
+            date(2026, 12, 8),
+        );
+        let after = make_plan(
+            vec![
+                step(9, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(1, Action::Learn, 10),
+            ],
+            30,
+            date(2026, 12, 9),
+        );
+        let delta = diff(&before, &after);
+        assert_eq!(
+            delta.changes,
+            vec![
+                StepChange::Moved {
+                    skill_id: SkillId(2),
+                    places: -1,
+                },
+                StepChange::Added {
+                    skill_id: SkillId(9),
+                    action: Action::Learn,
+                    minutes: 10,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn an_insert_does_not_shrink_a_real_move() {
+        // Step 4 jumps from last to first among the shared steps. The new
+        // leading step must not turn that jump of 3 into a jump of 2.
+        let before = make_plan(
+            vec![
+                step(1, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(3, Action::Learn, 10),
+                step(4, Action::Learn, 10),
+            ],
+            40,
+            date(2026, 12, 8),
+        );
+        let after = make_plan(
+            vec![
+                step(0, Action::Learn, 10),
+                step(4, Action::Learn, 10),
+                step(1, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(3, Action::Learn, 10),
+            ],
+            50,
+            date(2026, 12, 9),
+        );
+        let delta = diff(&before, &after);
+        assert_eq!(
+            delta.changes,
+            vec![
+                StepChange::Moved {
+                    skill_id: SkillId(4),
+                    places: -3,
+                },
+                StepChange::Added {
+                    skill_id: SkillId(0),
+                    action: Action::Learn,
+                    minutes: 10,
+                },
+            ]
+        );
     }
 
     #[test]
