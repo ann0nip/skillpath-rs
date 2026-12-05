@@ -20,8 +20,8 @@ pub use plan::{
     REVIEW_FACTOR_DENOMINATOR, REVIEW_FACTOR_NUMERATOR, SKIP_MINUTES,
 };
 pub use revision::{
-    complete_block, complete_step, initial_revision, local_date, replan_goal, replan_missed_day,
-    revision_diff, Clock, FixedClock, PlanRevision, RevisionLog, SystemClock,
+    complete_block, complete_step, initial_revision, local_date, missed_day_available, replan_goal,
+    replan_missed_day, revision_diff, Clock, FixedClock, PlanRevision, RevisionLog, SystemClock,
 };
 pub use types::{
     Action, Availability, Goal, GoalId, GoalSkill, Level, Origin, Prereq, PrereqKind, Profile,

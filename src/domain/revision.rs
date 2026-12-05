@@ -304,6 +304,14 @@ fn schedule_from(anchor: NaiveDate, clock: &dyn Clock) -> NaiveDate {
     }
 }
 
+/// Whether "Can't today" may still push this plan.
+///
+/// Once the anchor is after `today`, [`replan_missed_day`] rejects another
+/// push. The page asks this instead of deciding in the template.
+pub fn missed_day_available(plan: &Plan, today: NaiveDate) -> bool {
+    plan.anchor <= today
+}
+
 /// "Can't today": the same steps, scheduled from the next study day.
 ///
 /// This is the only missed-day behaviour in this step. Offering to move a
@@ -515,6 +523,18 @@ mod tests {
         assert_eq!(back.skills[0].years, Some(4));
         assert_eq!(back.skills[0].origin, Origin::User);
         assert_eq!(back.goal_id.as_str(), "rust-backend");
+    }
+
+    #[test]
+    fn cant_today_is_hidden_once_the_plan_starts_after_today() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = web_plan(&clock, 7);
+        assert!(missed_day_available(&revision.plan, clock.today()));
+        let later = date(2026, 12, 9);
+        assert!(missed_day_available(&revision.plan, later));
+        let once = replan_missed_day(&revision, &profile, &clock).expect("first push");
+        assert!(!missed_day_available(&once.plan, clock.today()));
+        assert!(once.plan.anchor > clock.today());
     }
 
     #[test]
