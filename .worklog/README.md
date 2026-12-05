@@ -137,6 +137,7 @@ The first command should list the commits for that decision. The second should s
 - **Agent's role:** The brief fixed the decision. The agent wrote the stack and the mock tests. The developer makes the one real xAI call before merge.
 - **Commits:** `9f64c0a`, `20abbba`
 - **Looking back:** Too early to assess.
+- **Design:** DESIGN_v2 no longer lists Ollama as a provider. The client stays OpenAI-compatible.
 
 ## Anything else
 
