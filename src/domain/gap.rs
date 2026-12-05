@@ -5,8 +5,8 @@ use super::error::PlanError;
 use super::types::{Goal, Level, Profile, SkillId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One skill the learner still has to cover, or a fluent goal skill kept so the
-/// path can show a skip.
+/// One skill the learner still has to cover, or a goal skill already at the
+/// required level, kept so the path can show a zero-minute skip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GapItem {
     pub skill_id: SkillId,

@@ -117,7 +117,8 @@ pub fn blocks(minutes: u16, block_minutes: NonZeroU16) -> Vec<Block> {
     out
 }
 
-/// Builds the learning path for a goal: the gap, plus fluent targets shown as skips.
+/// Builds the learning path for a goal: the gap, plus every goal skill already
+/// at the required level, shown as a zero-minute skip.
 pub fn plan_goal(
     profile: &Profile,
     goal: &super::types::Goal,
@@ -689,6 +690,27 @@ mod tests {
         assert_blocks_fit(&plan, 20);
         let sum: u32 = plan.steps.iter().map(|step| u32::from(step.minutes)).sum();
         assert_eq!(plan.total_minutes, sum);
+    }
+
+    #[test]
+    fn a_met_goal_skill_is_a_skip_below_fluent() {
+        let (_, plan) = planned(
+            r#"[{"id":1,"name":"Aware","parent_id":null}]"#,
+            r#"[{"id":1,"minutes":80,"requires":[],"transfers_from":[]}]"#,
+            r#"[{"id":"g","name":"G","required":[{"skill_id":1,"level":"aware"}]}]"#,
+            "g",
+            &profile(&[(1, Level::Aware)], 60, 5),
+            20,
+            date(2026, 12, 7),
+        );
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].action, Action::Skip);
+        assert_eq!(plan.steps[0].minutes, 0);
+        assert_eq!(
+            plan.steps[0].reason,
+            "Already at the level this goal needs."
+        );
+        assert_eq!(plan.total_minutes, 0);
     }
 
     #[test]
