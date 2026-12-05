@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Export one agent session to agent-sessions/YYYY-MM-DD_batch-<n>_<tool>.jsonl
 # and replace home paths, emails, ids, and token-shaped strings with placeholders.
-# Prefer --input. The Claude folder lookup is only a fallback.
+# The date is the session start in UTC, or --date. Prefer --input.
+# The Claude folder lookup is only a fallback.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
 usage() {
-  echo "usage: scripts/export-session.sh --tool <claude|cursor> --batch <setup|n|na> [--input <file>] [--out-dir <dir>] [--allow-no-gitleaks]" >&2
+  echo "usage: scripts/export-session.sh --tool <claude|cursor> --batch <setup|n|na> [--input <file>] [--out-dir <dir>] [--date <YYYY-MM-DD>] [--allow-no-gitleaks]" >&2
   echo "Prefer --input. Without it, --tool claude reads the newest jsonl in the Claude project folder." >&2
   exit 2
 }
@@ -16,6 +17,7 @@ tool=""
 batch=""
 input=""
 out_dir="agent-sessions"
+given_date=""
 allow_no_gitleaks=0
 
 while [[ "$#" -gt 0 ]]; do
@@ -36,6 +38,10 @@ while [[ "$#" -gt 0 ]]; do
       out_dir=${2:-}
       shift 2
       ;;
+    --date)
+      given_date=${2:-}
+      shift 2
+      ;;
     --allow-no-gitleaks)
       allow_no_gitleaks=1
       shift
@@ -50,6 +56,10 @@ if [[ "$tool" != "claude" && "$tool" != "cursor" ]]; then
   usage
 fi
 if [[ ! "$batch" =~ ^(setup|[0-9]+[a-z]?)$ ]]; then
+  usage
+fi
+date_re='^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+if [[ -n "$given_date" ]] && [[ ! "$given_date" =~ $date_re ]]; then
   usage
 fi
 
@@ -81,7 +91,6 @@ if [[ ! -f "$input" ]]; then
   exit 1
 fi
 
-day=$(date -u +%Y-%m-%d)
 mkdir -p "$out_dir"
 # The export is built in var/, which is gitignored, and moved into the output
 # folder only after every check passes. A failed export leaves nothing, and an
@@ -102,6 +111,12 @@ if [[ -f var/redact-users.txt ]]; then
   extra_users_file="var/redact-users.txt"
 fi
 
+report_date=0
+if [[ -z "$given_date" ]]; then
+  report_date=1
+fi
+
+python_out=$(
 INPUT_PATH="$input" \
 OUTPUT_PATH="$out" \
 HOME_DIR="${HOME}" \
@@ -111,11 +126,13 @@ ACCOUNT_DASH="$account_dash" \
 HOST_NAME="$host_name" \
 EXTRA_IDS_FILE="$extra_ids_file" \
 EXTRA_USERS_FILE="$extra_users_file" \
+REPORT_DATE="$report_date" \
 python3 - <<'PY'
 import json
 import os
 import re
 import sys
+from datetime import datetime, timezone
 
 src = os.environ["INPUT_PATH"]
 dst = os.environ["OUTPUT_PATH"]
@@ -166,6 +183,39 @@ link_re = re.compile(
     r"(?:https?://)?\S*" + re.escape(agents_marker) + r"\S*"
     + r"|" + re.escape(bcid_marker) + r"\S*"
 )
+timestamp_re = re.compile(r"^\d{4}-\d{2}-\d{2}T")
+report_date = os.environ.get("REPORT_DATE") == "1"
+earliest = None
+
+
+def consider(found):
+    global earliest
+    if earliest is None or found < earliest:
+        earliest = found
+
+
+def ms_to_utc_date(ms):
+    return datetime.fromtimestamp(ms // 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+
+
+def walk(value, key=None):
+    # Parsed values only. JSON text inside a string is not walked.
+    if isinstance(value, str):
+        if timestamp_re.match(value):
+            consider(value[:10])
+        return
+    # bool is a subclass of int. A flag is not a millisecond timestamp.
+    if type(value) is int:
+        if key == "started_at_ms":
+            consider(ms_to_utc_date(value))
+        return
+    if isinstance(value, dict):
+        for item_key, item in value.items():
+            walk(item, item_key)
+        return
+    if isinstance(value, list):
+        for item in value:
+            walk(item)
 
 
 def replace_user(text, needle):
@@ -243,6 +293,8 @@ with open(dst, "w", encoding="utf-8", newline="\n") as handle:
                 file=sys.stderr,
             )
             sys.exit(1)
+        if report_date:
+            walk(obj)
         encoded = json.dumps(redact(obj), ensure_ascii=False, separators=(",", ":"))
         json.loads(encoded)
         handle.write(encoded + "\n")
@@ -251,7 +303,20 @@ with open(dst, "w", encoding="utf-8", newline="\n") as handle:
 if written == 0:
     print("export-session: input had no JSON lines", file=sys.stderr)
     sys.exit(1)
+if report_date and earliest is not None:
+    print(earliest)
 PY
+) || exit $?
+
+if [[ -n "$given_date" ]]; then
+  day=$given_date
+else
+  day=${python_out//[[:space:]]/}
+  if [[ -z "$day" ]]; then
+    day=$(date -u +%Y-%m-%d)
+    echo "export-session: no session timestamp; using today's date." >&2
+  fi
+fi
 
 python3 - "$out" <<'PY'
 import json

@@ -1,10 +1,10 @@
 # Agent sessions
 
-One file per batch, in the tool's native JSONL format:
+One file per session, in the tool's native JSONL format, named by the session start date (UTC):
 
 `YYYY-MM-DD_batch-<n>_<tool>.jsonl`
 
-`<tool>` is `claude` or `cursor`.
+`<tool>` is `claude` or `cursor`. Pass `--date` to set the date. Sessions with the same date, batch and tool get `_2`, `_3`, and so on. Export oldest first.
 
 ## Export
 
@@ -13,7 +13,7 @@ scripts/export-session.sh --tool cursor --batch 2 --input session.jsonl
 scripts/export-session.sh --tool claude --batch setup --input session.jsonl
 ```
 
-Prefer `--input`. `--batch` is `setup` or a number with an optional single letter (`2a`). An existing file is kept and the new one gets `_2`, `_3`, and so on. `--out-dir` defaults to `agent-sessions`.
+Prefer `--input`. `--batch` is `setup` or a number with an optional single letter (`2a`). `--out-dir` defaults to `agent-sessions`. Without `--date`, the name uses the earliest timestamp in the session, or today's UTC date when there is none.
 
 With `--tool claude` and no `--input`, the script reads the newest `*.jsonl` in the Claude Code project folder for this repo. The folder name replaces every character that is not a letter or digit with `-`.
 

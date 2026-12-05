@@ -122,7 +122,12 @@ export_args=(--tool cursor --batch 0 --input "$work" --out-dir "$out_dir")
 if ! command -v gitleaks >/dev/null 2>&1; then
   export_args+=(--allow-no-gitleaks)
 fi
-"$BASH" scripts/export-session.sh "${export_args[@]}"
+export_log=$("$BASH" scripts/export-session.sh "${export_args[@]}" 2>&1)
+if [[ "$export_log" == *"no session timestamp"* ]]; then
+  echo "session export test: a dated session printed the no-timestamp notice" >&2
+  printf '%s\n' "$export_log" >&2
+  exit 1
+fi
 
 produced=$(ls -1 "$out_dir")
 if [[ "$(printf '%s\n' "$produced" | wc -l)" -ne 1 ]]; then
@@ -130,6 +135,11 @@ if [[ "$(printf '%s\n' "$produced" | wc -l)" -ne 1 ]]; then
   exit 1
 fi
 out="${out_dir}/${produced}"
+if [[ "$produced" != "2026-12-04_batch-0_cursor.jsonl" ]]; then
+  echo "session export test: expected the earliest session date in the file name" >&2
+  printf '%s\n' "$produced" >&2
+  exit 1
+fi
 
 # A second run must add a suffix instead of overwriting.
 "$BASH" scripts/export-session.sh "${export_args[@]}"
@@ -137,6 +147,11 @@ second=$(ls -1 "$out_dir" | wc -l)
 second=${second//[[:space:]]/}
 if [[ "$second" -ne 2 ]]; then
   echo "session export test: a second export overwrote the first" >&2
+  exit 1
+fi
+if ! ls -1 "$out_dir" | grep -qx '2026-12-04_batch-0_cursor_2.jsonl'; then
+  echo "session export test: the second export did not keep the session date" >&2
+  ls -1 "$out_dir" >&2
   exit 1
 fi
 
@@ -153,6 +168,39 @@ if "$BASH" scripts/export-session.sh --tool cursor --batch '1ab' --input "$work"
   echo "session export test: batch 1ab should have been rejected" >&2
   exit 1
 fi
+
+# The file name is the earliest parsed timestamp, not the first line. --date wins.
+expect_named_export() {
+  local payload="$1"
+  local batch="$2"
+  local expected_name="$3"
+  local when="${4:-}"
+  local dir file name
+  dir=$(mktemp -d)
+  file=$(mktemp)
+  printf '%s\n' "$payload" > "$file"
+  name_args=(--tool cursor --batch "$batch" --input "$file" --out-dir "$dir")
+  if [[ -n "$when" ]]; then
+    name_args+=(--date "$when")
+  fi
+  if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+    name_args+=(--allow-no-gitleaks)
+  fi
+  "$BASH" scripts/export-session.sh "${name_args[@]}" >/dev/null
+  name=$(ls -1 "$dir")
+  rm -rf "$dir"
+  rm -f "$file"
+  if [[ "$name" != "$expected_name" ]]; then
+    echo "session export test: expected ${expected_name}" >&2
+    printf '%s\n' "$name" >&2
+    exit 1
+  fi
+}
+expect_named_export '{"started_at_ms":1764547199000}' 5 '2025-11-30_batch-5_cursor.jsonl'
+expect_named_export '{"started_at_ms":1764547200000}' 6 '2025-12-01_batch-6_cursor.jsonl'
+expect_named_export '{"outer":{"started_at_ms":1764547199000},"note":"{\"timestamp\":\"2020-01-01T00:00:00Z\"}","timestamp":"2026-12-05T00:00:00Z"}' 11 '2025-11-30_batch-11_cursor.jsonl'
+expect_named_export '{"started_at_ms":true,"timestamp":"2026-12-05T00:00:00Z"}' 12 '2026-12-05_batch-12_cursor.jsonl'
+expect_named_export '{"timestamp":"2026-12-04T23:59:59.000Z"}' 8 '2026-12-01_batch-8_cursor.jsonl' '2026-12-01'
 
 encoded=$(printf '%s' "$repo_root" | sed 's/[^A-Za-z0-9]/-/g')
 if [[ "$encoded" == *'/'* || "$encoded" == *'.'* || "$encoded" == *'_'* ]]; then
@@ -246,16 +294,54 @@ if [[ "$(export_temps)" != "$temps_before" ]]; then
 fi
 PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir" --allow-no-gitleaks >/dev/null
 
+reject_bad_date() {
+  local bad="$1"
+  local dir status
+  dir=$(mktemp -d)
+  status=0
+  "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$dir" --date "$bad" >/dev/null 2>&1 || status=$?
+  if [[ "$status" -ne 2 ]]; then
+    echo "session export test: --date ${bad} exited ${status}" >&2
+    rm -rf "$dir"
+    exit 1
+  fi
+  if [[ -n "$(find "$dir" -mindepth 1 -print)" ]]; then
+    echo "session export test: --date ${bad} left an output file" >&2
+    find "$dir" >&2
+    rm -rf "$dir"
+    exit 1
+  fi
+  rm -rf "$dir"
+  if [[ "$(export_temps)" != "$temps_before" ]]; then
+    echo "session export test: --date ${bad} left a temp file in var/" >&2
+    exit 1
+  fi
+}
+reject_bad_date '2026-13-01'
+reject_bad_date '2026-12-1'
+
 # A session with nothing to redact must exit 0 and print a zero count.
 printf '%s\n' '{"role":"user","content":"hello"}' > "$clean"
 clean_cmd=("$BASH" scripts/export-session.sh --tool cursor --batch 3 --input "$clean" --out-dir "$clean_dir")
 if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
   clean_cmd+=(--allow-no-gitleaks)
 fi
-clean_log=$("${clean_cmd[@]}")
+clean_log=$("${clean_cmd[@]}" 2>&1)
 if [[ "$clean_log" != *"<secret>: 0"* || "$clean_log" != *"wrote="* ]]; then
   echo "session export test: a clean session did not finish" >&2
   printf '%s\n' "$clean_log" >&2
+  exit 1
+fi
+if [[ "$clean_log" != *"export-session: no session timestamp; using today's date."* ]]; then
+  echo "session export test: a clean session did not print the no-timestamp notice" >&2
+  printf '%s\n' "$clean_log" >&2
+  exit 1
+fi
+today=$(date -u +%Y-%m-%d)
+clean_name=$(ls -1 "$clean_dir")
+if [[ "$clean_name" != "${today}_batch-3_cursor.jsonl" ]]; then
+  echo "session export test: clean session file was not named with today's UTC date" >&2
+  printf '%s\n' "$clean_name" >&2
   exit 1
 fi
 
