@@ -3,7 +3,7 @@
 use super::catalog::Catalog;
 use super::error::PlanError;
 use super::gap::{Gap, GapItem};
-use super::types::{Action, Availability, Level, Profile, SkillId, SkillMeta, Strength};
+use super::types::{Action, Availability, Level, Origin, Profile, SkillId, SkillMeta, Strength};
 use chrono::{Datelike, NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +21,45 @@ pub const REVIEW_FACTOR_DENOMINATOR: u32 = 20;
 pub const SKIP_MINUTES: u16 = 0;
 /// Durations round up to this many minutes.
 pub const DURATION_ROUND_MINUTES: u16 = 5;
+
+/// Why a step has its action. The plan stores this; the UI renders it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reason {
+    MetGoal,
+    Fluent,
+    Working,
+    FullTransfer {
+        from: SkillId,
+        why: String,
+    },
+    PartialTransfer {
+        from: SkillId,
+        why: String,
+    },
+    Aware,
+    Scratch,
+    /// Prose from the advisor. The rules planner does not produce this.
+    Advisor {
+        text: String,
+    },
+}
+
+/// The sentence a page shows for `reason`. Transfer text names the source skill.
+pub fn render_reason(reason: &Reason, catalog: &Catalog) -> String {
+    match reason {
+        Reason::MetGoal => "Already at the level this goal needs.".to_string(),
+        Reason::Fluent => "Already fluent.".to_string(),
+        Reason::Working => "Already at a working level, so this is a review.".to_string(),
+        Reason::FullTransfer { from, why } => using("Review, using", catalog, *from, why),
+        Reason::PartialTransfer { from, why } => {
+            using("Learn, with a head start from", catalog, *from, why)
+        }
+        Reason::Aware => "Awareness is not enough yet, so this is a full lesson.".to_string(),
+        Reason::Scratch => "Learn from scratch.".to_string(),
+        Reason::Advisor { text } => text.clone(),
+    }
+}
 
 /// One slice of a step. `label` is "Part 1/3" and so on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,10 +79,50 @@ impl Block {
 pub struct Step {
     pub skill_id: SkillId,
     pub action: Action,
-    pub reason: String,
+    pub reason: Reason,
     pub minutes: u16,
     pub blocks: Vec<Block>,
-    pub done: bool,
+    /// Leading blocks that are finished. The next block to study is `done_blocks + 1`.
+    pub done_blocks: u16,
+    /// Planned steps are [`Origin::Rules`]. A later advisor can mark its own.
+    pub origin: Origin,
+}
+
+impl Step {
+    /// True when every block is finished.
+    pub fn is_done(&self) -> bool {
+        match u16::try_from(self.blocks.len()) {
+            Ok(parts) => self.done_blocks >= parts,
+            Err(_) => false,
+        }
+    }
+
+    fn unfinished_minutes(&self) -> u32 {
+        self.blocks
+            .iter()
+            .skip(usize::from(self.done_blocks))
+            .map(|block| u32::from(block.minutes))
+            .sum()
+    }
+}
+
+/// The next block to study. Skip steps are never returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NextBlock<'a> {
+    pub step: &'a Step,
+    pub block: &'a Block,
+}
+
+pub fn next_block(plan: &Plan) -> Option<NextBlock<'_>> {
+    for step in &plan.steps {
+        if step.action == Action::Skip || step.is_done() {
+            continue;
+        }
+        if let Some(block) = step.blocks.get(usize::from(step.done_blocks)) {
+            return Some(NextBlock { step, block });
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,7 +138,7 @@ pub struct Plan {
 struct Choice {
     action: Action,
     partial: bool,
-    reason: String,
+    reason: Reason,
 }
 
 /// Scales `base_minutes` by the action's factor and rounds up to [`DURATION_ROUND_MINUTES`].
@@ -93,6 +172,9 @@ fn scale(minutes: u16, numerator: u32, denominator: u32) -> u16 {
 }
 
 /// Splits a step into blocks of at most `block_minutes`. A step always has one block.
+///
+/// `block_minutes` is already the smaller of the configured length and the
+/// minutes available in a study day.
 pub fn blocks(minutes: u16, block_minutes: NonZeroU16) -> Vec<Block> {
     let size = block_minutes.get();
     if minutes == 0 {
@@ -117,7 +199,8 @@ pub fn blocks(minutes: u16, block_minutes: NonZeroU16) -> Vec<Block> {
     out
 }
 
-/// Builds the learning path for a goal: the gap, plus fluent targets shown as skips.
+/// Builds the learning path for a goal: the gap, plus every goal skill already
+/// at the required level, shown as a zero-minute skip.
 pub fn plan_goal(
     profile: &Profile,
     goal: &super::types::Goal,
@@ -141,16 +224,17 @@ pub fn plan(
     block_minutes: NonZeroU16,
     anchor: NaiveDate,
 ) -> Result<Plan, PlanError> {
+    let block_minutes = capped_block(block_minutes, &profile.availability)?;
     let order = ordered(&gap.skills, catalog)?;
     let mut steps = Vec::with_capacity(order.len());
     for id in order {
         let Some(item) = gap.skills.iter().find(|item| item.skill_id == id) else {
-            continue;
+            return Err(PlanError::UnknownSkill(id));
         };
         let Some(meta) = catalog.meta(id) else {
             return Err(PlanError::UnknownSkill(id));
         };
-        let choice = choose(item, meta, catalog, profile);
+        let choice = choose(item, meta, profile);
         let minutes = duration_minutes(choice.action, meta.minutes, choice.partial);
         steps.push(Step {
             skill_id: id,
@@ -158,7 +242,8 @@ pub fn plan(
             reason: choice.reason,
             minutes,
             blocks: blocks(minutes, block_minutes),
-            done: false,
+            done_blocks: 0,
+            origin: Origin::Rules,
         });
     }
     finalize(steps, anchor, &profile.availability)
@@ -171,11 +256,7 @@ pub(crate) fn finalize(
 ) -> Result<Plan, PlanError> {
     validate_availability(availability)?;
     let total_minutes = steps.iter().map(|step| u32::from(step.minutes)).sum();
-    let remaining_minutes = steps
-        .iter()
-        .filter(|step| !step.done)
-        .map(|step| u32::from(step.minutes))
-        .sum();
+    let remaining_minutes = steps.iter().map(Step::unfinished_minutes).sum();
     let eta = finish_on(anchor, remaining_minutes, availability)?;
     Ok(Plan {
         steps,
@@ -184,6 +265,16 @@ pub(crate) fn finalize(
         anchor,
         eta,
     })
+}
+
+/// No block is longer than the configured length or the minutes in a study day.
+fn capped_block(
+    configured: NonZeroU16,
+    availability: &Availability,
+) -> Result<NonZeroU16, PlanError> {
+    validate_availability(availability)?;
+    let size = configured.get().min(availability.minutes_per_day);
+    NonZeroU16::new(size).ok_or(PlanError::NoDailyMinutes)
 }
 
 pub(crate) fn validate_availability(availability: &Availability) -> Result<(), PlanError> {
@@ -273,7 +364,7 @@ fn next_day(date: NaiveDate) -> Result<NaiveDate, PlanError> {
     date.checked_add_signed(one).ok_or(PlanError::DateOverflow)
 }
 
-fn choose(item: &GapItem, meta: &SkillMeta, catalog: &Catalog, profile: &Profile) -> Choice {
+fn choose(item: &GapItem, meta: &SkillMeta, profile: &Profile) -> Choice {
     let full = meta.transfers_from.iter().find(|transfer| {
         transfer.strength == Strength::Full && profile.level(transfer.from).is_known()
     });
@@ -288,21 +379,24 @@ fn choose(item: &GapItem, meta: &SkillMeta, catalog: &Catalog, profile: &Profile
         return Choice {
             action: Action::Skip,
             partial: false,
-            reason: "Already at the level this goal needs.".to_string(),
+            reason: Reason::MetGoal,
         };
     }
     if item.current == Level::Fluent {
         return Choice {
             action: Action::Skip,
             partial: false,
-            reason: "Already fluent.".to_string(),
+            reason: Reason::Fluent,
         };
     }
     if item.current >= Level::Working || full.is_some() {
         let reason = if let Some(transfer) = full {
-            using("Review, using", catalog, transfer.from, &transfer.why)
+            Reason::FullTransfer {
+                from: transfer.from,
+                why: transfer.why.clone(),
+            }
         } else {
-            "Already at a working level, so this is a review.".to_string()
+            Reason::Working
         };
         return Choice {
             action: Action::Review,
@@ -314,18 +408,16 @@ fn choose(item: &GapItem, meta: &SkillMeta, catalog: &Catalog, profile: &Profile
         return Choice {
             action: Action::Learn,
             partial: true,
-            reason: using(
-                "Learn, with a head start from",
-                catalog,
-                transfer.from,
-                &transfer.why,
-            ),
+            reason: Reason::PartialTransfer {
+                from: transfer.from,
+                why: transfer.why.clone(),
+            },
         };
     }
     let reason = if item.current == Level::Aware {
-        "Awareness is not enough yet, so this is a full lesson.".to_string()
+        Reason::Aware
     } else {
-        "Learn from scratch.".to_string()
+        Reason::Scratch
     };
     Choice {
         action: Action::Learn,
@@ -385,10 +477,13 @@ fn ordered(items: &[GapItem], catalog: &Catalog) -> Result<Vec<SkillId>, PlanErr
 
     if out.len() != ids.len() {
         let stuck = ids
-            .into_iter()
+            .iter()
             .find(|id| !out.contains(id))
-            .unwrap_or(SkillId(0));
-        return Err(PlanError::CyclicPrerequisites(stuck));
+            .or_else(|| ids.iter().next())
+            .copied();
+        if let Some(stuck) = stuck {
+            return Err(PlanError::CyclicPrerequisites(stuck));
+        }
     }
     Ok(out)
 }
@@ -408,7 +503,7 @@ mod tests {
     use crate::config::Config;
     use crate::domain::catalog::Catalog;
     use crate::domain::gap::skills_to_plan;
-    use crate::domain::types::{Availability, Goal, Origin, Profile, ProfileSkill};
+    use crate::domain::types::{Availability, Goal, GoalId, Origin, Profile, ProfileSkill};
     use chrono::Weekday;
     use std::collections::HashMap;
 
@@ -430,7 +525,9 @@ mod tests {
             availability: Availability {
                 minutes_per_day: minutes,
                 days_per_week: days,
+                target_date: None,
             },
+            goal_id: GoalId::new("g"),
         }
     }
 
@@ -645,6 +742,26 @@ mod tests {
     }
 
     #[test]
+    fn a_short_day_caps_each_block() {
+        let (_, plan) = planned(
+            r#"[{"id":1,"name":"Long","parent_id":null}]"#,
+            r#"[{"id":1,"minutes":50,"requires":[],"transfers_from":[]}]"#,
+            r#"[{"id":"g","name":"G","required":[{"skill_id":1,"level":"working"}]}]"#,
+            "g",
+            &profile(&[], 15, 5),
+            20,
+            date(2026, 12, 7),
+        );
+        let minutes: Vec<u16> = plan.steps[0]
+            .blocks
+            .iter()
+            .map(|block| block.minutes)
+            .collect();
+        assert_eq!(minutes, vec![15, 15, 15, 5]);
+        assert!(minutes.iter().all(|minutes| *minutes <= 15));
+    }
+
+    #[test]
     fn blocks_follow_the_configured_length() {
         let config = Config::from_lookup(|_| None).expect("defaults");
         assert_eq!(config.block_minutes.get(), 20);
@@ -683,12 +800,76 @@ mod tests {
             .expect("fluent target");
         assert_eq!(skip.action, Action::Skip);
         assert_eq!(skip.minutes, 0);
-        assert!(!skip.reason.is_empty());
+        assert_eq!(skip.reason, Reason::MetGoal);
         assert_eq!(skip.blocks.len(), 1);
         assert_eq!(skip.blocks[0].minutes, 0);
         assert_blocks_fit(&plan, 20);
         let sum: u32 = plan.steps.iter().map(|step| u32::from(step.minutes)).sum();
         assert_eq!(plan.total_minutes, sum);
+    }
+
+    #[test]
+    fn planned_steps_come_from_the_rules() {
+        let (_, plan) = planned(
+            r#"[{"id":1,"name":"A","parent_id":null}]"#,
+            r#"[{"id":1,"minutes":30,"requires":[],"transfers_from":[]}]"#,
+            r#"[{"id":"g","name":"G","required":[{"skill_id":1,"level":"working"}]}]"#,
+            "g",
+            &profile(&[], 60, 5),
+            20,
+            date(2026, 12, 7),
+        );
+        assert!(plan.steps.iter().all(|step| step.origin == Origin::Rules));
+    }
+
+    #[test]
+    fn next_block_skips_skip_steps() {
+        let (_, plan) = planned(
+            r#"[
+                {"id":1,"name":"Known","parent_id":null},
+                {"id":2,"name":"New","parent_id":null}
+            ]"#,
+            r#"[
+                {"id":1,"minutes":40,"requires":[],"transfers_from":[]},
+                {"id":2,"minutes":40,"requires":[{"id":1,"kind":"hard"}],"transfers_from":[]}
+            ]"#,
+            r#"[{"id":"g","name":"G","required":[
+                {"skill_id":1,"level":"working"},
+                {"skill_id":2,"level":"working"}
+            ]}]"#,
+            "g",
+            &profile(&[(1, Level::Working)], 60, 5),
+            20,
+            date(2026, 12, 7),
+        );
+        assert_eq!(plan.steps[0].skill_id, SkillId(1));
+        assert_eq!(plan.steps[0].action, Action::Skip);
+        let next = next_block(&plan).expect("a block remains");
+        assert_ne!(next.step.action, Action::Skip);
+        assert_eq!(next.step.skill_id, SkillId(2));
+        assert_eq!(next.block.part, 1);
+    }
+
+    #[test]
+    fn a_met_goal_skill_is_a_skip_below_fluent() {
+        let (catalog, plan) = planned(
+            r#"[{"id":1,"name":"Aware","parent_id":null}]"#,
+            r#"[{"id":1,"minutes":80,"requires":[],"transfers_from":[]}]"#,
+            r#"[{"id":"g","name":"G","required":[{"skill_id":1,"level":"aware"}]}]"#,
+            "g",
+            &profile(&[(1, Level::Aware)], 60, 5),
+            20,
+            date(2026, 12, 7),
+        );
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].action, Action::Skip);
+        assert_eq!(plan.steps[0].minutes, 0);
+        assert_eq!(plan.steps[0].reason, Reason::MetGoal);
+        assert_eq!(
+            render_reason(&plan.steps[0].reason, &catalog),
+            "Already at the level this goal needs."
+        );
+        assert_eq!(plan.total_minutes, 0);
     }
 
     #[test]
@@ -706,7 +887,11 @@ mod tests {
             .expect("serde");
         assert_eq!(serde_step.action, Action::Skip);
         assert_eq!(serde_step.minutes, 0);
-        assert_eq!(serde_step.reason, "Already at the level this goal needs.");
+        assert_eq!(serde_step.reason, Reason::MetGoal);
+        assert_eq!(
+            render_reason(&serde_step.reason, &catalog),
+            "Already at the level this goal needs."
+        );
         let strict = crate::domain::gap::gap(&learner, goal, &catalog).expect("strict gap");
         assert!(strict
             .skills
@@ -739,7 +924,7 @@ mod tests {
             {"skill_id":12,"level":"working"},
             {"skill_id":13,"level":"fluent"}
         ]}]"#;
-        let (_, plan) = planned(
+        let (catalog, plan) = planned(
             skills,
             meta,
             goals,
@@ -757,13 +942,15 @@ mod tests {
         let full = step(11);
         assert_eq!(full.action, Action::Review);
         assert_eq!(full.minutes, 25);
-        assert!(full.reason.contains("The control flow already matches"));
-        assert!(full.reason.contains("Home"));
+        let full_reason = render_reason(&full.reason, &catalog);
+        assert!(matches!(full.reason, Reason::FullTransfer { .. }));
+        assert!(full_reason.contains("The control flow already matches"));
+        assert!(full_reason.contains("Home"));
 
         let partial = step(12);
         assert_eq!(partial.action, Action::Learn);
         assert_eq!(partial.minutes, 45);
-        assert!(partial.reason.contains("Only the shape carries over"));
+        assert!(render_reason(&partial.reason, &catalog).contains("Only the shape carries over"));
 
         // Working wins over a partial transfer: review at 35%, not a 75% learn.
         let working = step(13);
@@ -773,7 +960,7 @@ mod tests {
 
     #[test]
     fn an_unproven_transfer_source_does_not_shorten_the_step() {
-        let (_, plan) = planned(
+        let (catalog, plan) = planned(
             r#"[{"id":10,"name":"Home","parent_id":null},{"id":12,"name":"Partial","parent_id":null}]"#,
             r#"[
                 {"id":10,"minutes":30,"requires":[],"transfers_from":[]},
@@ -789,7 +976,11 @@ mod tests {
         );
         assert_eq!(plan.steps[0].action, Action::Learn);
         assert_eq!(plan.steps[0].minutes, 60);
-        assert_eq!(plan.steps[0].reason, "Learn from scratch.");
+        assert_eq!(plan.steps[0].reason, Reason::Scratch);
+        assert_eq!(
+            render_reason(&plan.steps[0].reason, &catalog),
+            "Learn from scratch."
+        );
     }
 
     #[test]
@@ -846,7 +1037,7 @@ mod tests {
             ]
         );
         let async_step = &plan.steps[6];
-        assert!(async_step.reason.contains("futures and the runtime"));
+        assert!(render_reason(&async_step.reason, &catalog).contains("futures and the runtime"));
         assert_eq!(plan.total_minutes, 660);
         assert_eq!(plan.eta, date(2026, 12, 21));
 
@@ -879,11 +1070,13 @@ mod tests {
         let err = planned_err(Availability {
             minutes_per_day: 0,
             days_per_week: 5,
+            target_date: None,
         });
         assert_eq!(err, PlanError::NoDailyMinutes);
         let err = planned_err(Availability {
             minutes_per_day: 30,
             days_per_week: 0,
+            target_date: Some(date(2026, 12, 20)),
         });
         assert_eq!(err, PlanError::BadDaysPerWeek);
     }
@@ -898,6 +1091,7 @@ mod tests {
         let learner = Profile {
             skills: Vec::new(),
             availability,
+            goal_id: GoalId::new("g"),
         };
         let goal = catalog.goal("g").expect("goal");
         let gap = skills_to_plan(&learner, goal, &catalog).expect("gap");

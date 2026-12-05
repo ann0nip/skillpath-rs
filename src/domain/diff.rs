@@ -18,7 +18,8 @@ pub enum StepChange {
         action: Action,
         minutes: u16,
     },
-    /// `places` is the new index minus the old index. Positive means later.
+    /// `places` is the new index minus the old index among steps both plans
+    /// share. Inserts and removals do not count. Positive means later.
     Moved { skill_id: SkillId, places: i32 },
     ActionChanged {
         skill_id: SkillId,
@@ -52,26 +53,44 @@ pub fn diff(before: &Plan, after: &Plan) -> PlanDiff {
         .map(|(index, step)| (step.skill_id, index))
         .collect();
 
+    // A finished step is not part of the order. Leaving it in the shared
+    // sequence makes the neighbour look moved when the two swap places.
+    let mut finished = BTreeSet::new();
+    for step in before.steps.iter().chain(after.steps.iter()) {
+        if step.is_done() {
+            finished.insert(step.skill_id);
+        }
+    }
     let shared_before: Vec<SkillId> = before
         .steps
         .iter()
         .map(|step| step.skill_id)
-        .filter(|id| new_at.contains_key(id))
+        .filter(|id| new_at.contains_key(id) && !finished.contains(id))
         .collect();
     let shared_after: Vec<SkillId> = after
         .steps
         .iter()
         .map(|step| step.skill_id)
-        .filter(|id| old_at.contains_key(id))
+        .filter(|id| old_at.contains_key(id) && !finished.contains(id))
         .collect();
     // A shift caused by an insert or by one real move is not itself a move.
     // Only steps outside one longest common subsequence of the shared order are.
     let stable: BTreeSet<SkillId> = longest_common_subsequence(&shared_before, &shared_after)
         .into_iter()
         .collect();
+    let old_shared_at: BTreeMap<SkillId, usize> = shared_before
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (*id, index))
+        .collect();
+    let new_shared_at: BTreeMap<SkillId, usize> = shared_after
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (*id, index))
+        .collect();
 
     let mut changes = Vec::new();
-    for (index, step) in before.steps.iter().enumerate() {
+    for step in &before.steps {
         let Some(new_index) = new_at.get(&step.skill_id).copied() else {
             changes.push(StepChange::Removed {
                 skill_id: step.skill_id,
@@ -91,10 +110,17 @@ pub fn diff(before: &Plan, after: &Plan) -> PlanDiff {
                 minutes_delta: i32::from(new_step.minutes) - i32::from(step.minutes),
             });
         }
-        if !stable.contains(&step.skill_id) {
+        // A finished step can sort later after a goal change. That is not a move.
+        if !stable.contains(&step.skill_id) && !step.is_done() && !new_step.is_done() {
+            let Some(old_shared) = old_shared_at.get(&step.skill_id).copied() else {
+                continue;
+            };
+            let Some(new_shared) = new_shared_at.get(&step.skill_id).copied() else {
+                continue;
+            };
             changes.push(StepChange::Moved {
                 skill_id: step.skill_id,
-                places: index_delta(new_index, index),
+                places: index_delta(new_shared, old_shared),
             });
         }
     }
@@ -158,8 +184,8 @@ fn index_delta(new_index: usize, old_index: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::plan::{Block, Plan, Step};
-    use crate::domain::types::Action;
+    use crate::domain::plan::{Block, Plan, Reason, Step};
+    use crate::domain::types::{Action, Origin};
     use chrono::NaiveDate;
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
@@ -170,14 +196,15 @@ mod tests {
         Step {
             skill_id: SkillId(id),
             action,
-            reason: "because".to_string(),
+            reason: Reason::Scratch,
             minutes,
             blocks: vec![Block {
                 part: 1,
                 parts: 1,
                 minutes,
             }],
-            done: false,
+            done_blocks: 0,
+            origin: Origin::Rules,
         }
     }
 
@@ -222,7 +249,7 @@ mod tests {
                 },
                 StepChange::Moved {
                     skill_id: SkillId(3),
-                    places: -2,
+                    places: -1,
                 },
                 StepChange::Added {
                     skill_id: SkillId(4),
@@ -302,6 +329,81 @@ mod tests {
     }
 
     #[test]
+    fn places_count_only_steps_both_plans_share() {
+        let before = make_plan(
+            vec![step(1, Action::Learn, 10), step(2, Action::Learn, 10)],
+            20,
+            date(2026, 12, 8),
+        );
+        let after = make_plan(
+            vec![
+                step(9, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(1, Action::Learn, 10),
+            ],
+            30,
+            date(2026, 12, 9),
+        );
+        let delta = diff(&before, &after);
+        assert_eq!(
+            delta.changes,
+            vec![
+                StepChange::Moved {
+                    skill_id: SkillId(2),
+                    places: -1,
+                },
+                StepChange::Added {
+                    skill_id: SkillId(9),
+                    action: Action::Learn,
+                    minutes: 10,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn an_insert_does_not_shrink_a_real_move() {
+        // Step 4 jumps from last to first among the shared steps. The new
+        // leading step must not turn that jump of 3 into a jump of 2.
+        let before = make_plan(
+            vec![
+                step(1, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(3, Action::Learn, 10),
+                step(4, Action::Learn, 10),
+            ],
+            40,
+            date(2026, 12, 8),
+        );
+        let after = make_plan(
+            vec![
+                step(0, Action::Learn, 10),
+                step(4, Action::Learn, 10),
+                step(1, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(3, Action::Learn, 10),
+            ],
+            50,
+            date(2026, 12, 9),
+        );
+        let delta = diff(&before, &after);
+        assert_eq!(
+            delta.changes,
+            vec![
+                StepChange::Moved {
+                    skill_id: SkillId(4),
+                    places: -3,
+                },
+                StepChange::Added {
+                    skill_id: SkillId(0),
+                    action: Action::Learn,
+                    minutes: 10,
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn moving_one_step_up_three_places_is_a_single_move() {
         let before = make_plan(
             vec![
@@ -336,6 +438,62 @@ mod tests {
                 skill_id: SkillId(4),
                 places: -3,
             }
+        );
+    }
+
+    #[test]
+    fn every_change_round_trips_through_json() {
+        let delta = PlanDiff {
+            changes: vec![
+                StepChange::Added {
+                    skill_id: SkillId(4),
+                    action: Action::Review,
+                    minutes: 20,
+                },
+                StepChange::Removed {
+                    skill_id: SkillId(2),
+                    action: Action::Learn,
+                    minutes: 40,
+                },
+                StepChange::Moved {
+                    skill_id: SkillId(3),
+                    places: -1,
+                },
+                StepChange::ActionChanged {
+                    skill_id: SkillId(1),
+                    from: Action::Learn,
+                    to: Action::Review,
+                    minutes_delta: -25,
+                },
+            ],
+            total_minutes_delta: -45,
+            eta_delta_days: 2,
+        };
+        let json = serde_json::to_string(&delta).expect("serialize diff");
+        let back: PlanDiff = serde_json::from_str(&json).expect("deserialize diff");
+        assert_eq!(back, delta);
+    }
+
+    #[test]
+    fn swapping_past_a_done_step_reports_no_moves() {
+        let mut done = step(1, Action::Learn, 40);
+        done.done_blocks = 1;
+        let before = make_plan(
+            vec![done.clone(), step(2, Action::Learn, 40)],
+            80,
+            date(2026, 12, 9),
+        );
+        let after = make_plan(
+            vec![step(2, Action::Learn, 40), done],
+            80,
+            date(2026, 12, 9),
+        );
+        let delta = diff(&before, &after);
+        assert_eq!(
+            delta.changes,
+            Vec::new(),
+            "expected no moves, got {:?}",
+            delta.changes
         );
     }
 }

@@ -71,6 +71,12 @@ impl Catalog {
         self.skills.contains_key(&id)
     }
 
+    /// A skill id that exists in this catalog, or `None` when `id` is unknown.
+    pub fn skill_id(&self, id: u32) -> Option<SkillId> {
+        let id = SkillId(id);
+        self.contains(id).then_some(id)
+    }
+
     pub fn skill_name(&self, id: SkillId) -> Option<&str> {
         self.skills.get(&id).map(|skill| skill.name.as_str())
     }
@@ -88,7 +94,7 @@ impl Catalog {
     }
 
     pub fn goal(&self, id: &str) -> Option<&Goal> {
-        self.goals.iter().find(|goal| goal.id == id)
+        self.goals.iter().find(|goal| goal.id.as_str() == id)
     }
 
     /// Hard prerequisites only. Soft prerequisites do not order a plan.
@@ -105,15 +111,15 @@ impl Catalog {
 }
 
 fn parse_skills(raw: &str) -> Result<Vec<SkillRecord>, CatalogError> {
-    serde_json::from_str(raw).map_err(|err| CatalogError::SkillsJson(err.to_string()))
+    serde_json::from_str(raw).map_err(CatalogError::SkillsJson)
 }
 
 fn parse_meta(raw: &str) -> Result<Vec<SkillMeta>, CatalogError> {
-    serde_json::from_str(raw).map_err(|err| CatalogError::MetaJson(err.to_string()))
+    serde_json::from_str(raw).map_err(CatalogError::MetaJson)
 }
 
 fn parse_goals(raw: &str) -> Result<Vec<Goal>, CatalogError> {
-    serde_json::from_str(raw).map_err(|err| CatalogError::GoalsJson(err.to_string()))
+    serde_json::from_str(raw).map_err(CatalogError::GoalsJson)
 }
 
 fn index_skills(records: Vec<SkillRecord>) -> Result<BTreeMap<SkillId, SkillNode>, CatalogError> {
@@ -155,7 +161,8 @@ fn check_parent_cycles(skills: &BTreeMap<SkillId, SkillNode>) -> Result<(), Cata
         let mut current = start;
         loop {
             if !seen.insert(current) {
-                return Err(CatalogError::ParentCycle(start));
+                // Name a skill that repeats, not the skill that first reached the loop.
+                return Err(CatalogError::ParentCycle(current));
             }
             let Some(parent) = skills.get(&current).and_then(|skill| skill.parent_id) else {
                 break;
@@ -248,7 +255,7 @@ fn check_transfers(
 fn check_goals(goals: &[Goal], skills: &BTreeMap<SkillId, SkillNode>) -> Result<(), CatalogError> {
     let mut seen = BTreeSet::new();
     for goal in goals {
-        if goal.id.trim().is_empty() {
+        if goal.id.as_str().trim().is_empty() {
             return Err(CatalogError::EmptyGoalId);
         }
         if !seen.insert(goal.id.clone()) {
@@ -385,7 +392,7 @@ fn materialize(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::types::{PrereqKind, Strength};
+    use crate::domain::types::{GoalId, PrereqKind, Strength};
 
     fn skill_json(entries: &[(u32, &str, Option<u32>)]) -> String {
         let body: Vec<String> = entries
@@ -428,7 +435,7 @@ mod tests {
     #[test]
     fn embedded_catalog_validates() {
         let catalog = Catalog::from_embedded().expect("embedded catalog should validate");
-        assert_eq!(catalog.skill_count(), 111);
+        assert_eq!(catalog.skill_count(), 114);
         assert_eq!(catalog.goals().len(), 4);
         assert_eq!(catalog.goals()[0].id, "rust-backend");
         assert_eq!(
@@ -476,6 +483,37 @@ mod tests {
             .requires
             .iter()
             .any(|prereq| prereq.kind == PrereqKind::Soft));
+    }
+
+    #[test]
+    fn the_rust_track_groups_language_async_and_web() {
+        let catalog = Catalog::from_embedded().expect("catalog");
+        assert_eq!(catalog.skill_name(SkillId(2011)), Some("Language core"));
+        assert_eq!(catalog.skill_name(SkillId(2012)), Some("Async"));
+        assert_eq!(catalog.skill_name(SkillId(2013)), Some("Web and tooling"));
+        assert_eq!(catalog.parent(SkillId(2011)), Some(SkillId(2000)));
+        assert_eq!(catalog.parent(SkillId(2012)), Some(SkillId(2000)));
+        assert_eq!(catalog.parent(SkillId(2013)), Some(SkillId(2000)));
+        for id in 2001..=2005 {
+            assert_eq!(
+                catalog.parent(SkillId(id)),
+                Some(SkillId(2011)),
+                "skill {id}"
+            );
+        }
+        for id in [2006, 2007] {
+            assert_eq!(catalog.parent(SkillId(id)), Some(SkillId(2012)));
+        }
+        for id in [2008, 2009, 2010] {
+            assert_eq!(catalog.parent(SkillId(id)), Some(SkillId(2013)));
+        }
+        for id in 2000..=2013 {
+            let hard = catalog.hard_prereqs(SkillId(id));
+            assert!(
+                !hard.iter().any(|prereq| (2011..=2013).contains(&prereq.0)),
+                "skill {id} treats a grouping parent as a prerequisite"
+            );
+        }
     }
 
     #[test]
@@ -538,7 +576,7 @@ mod tests {
         assert_eq!(
             unknown_goal,
             CatalogError::UnknownGoalSkill {
-                goal: "g".to_string(),
+                goal: GoalId::new("g"),
                 skill: SkillId(9),
             }
         );
@@ -580,10 +618,44 @@ mod tests {
     }
 
     #[test]
+    fn a_parent_cycle_names_a_skill_in_the_loop() {
+        // 1 points at the loop 5 → 6 → 5. The error must name 5 or 6, not 1.
+        let skills = skill_json(&[
+            (1, "Outside", Some(5)),
+            (5, "Loop", Some(6)),
+            (6, "Back", Some(5)),
+        ]);
+        let err = Catalog::from_strs(&skills, "[]", "[]").unwrap_err();
+        assert_no_path(&err);
+        match err {
+            CatalogError::ParentCycle(id) => {
+                assert!(
+                    id == SkillId(5) || id == SkillId(6),
+                    "cycle named {id}, which is outside the loop"
+                );
+            }
+            other => panic!("expected a parent cycle, got {other}"),
+        }
+    }
+
+    #[test]
     fn broken_json_does_not_name_a_file() {
         let err = Catalog::from_strs("{", "[]", "[]").unwrap_err();
         assert_no_path(&err);
         assert!(matches!(err, CatalogError::SkillsJson(_)));
+        assert!(std::error::Error::source(&err).is_some());
+    }
+
+    #[test]
+    fn skill_id_rejects_an_unknown_number() {
+        let catalog = Catalog::from_strs(
+            &skill_json(&[(1, "A", None)]),
+            &meta_json(1, 30, "", ""),
+            &goal_json("g", &[1]),
+        )
+        .expect("catalog");
+        assert_eq!(catalog.skill_id(1).map(SkillId::get), Some(1));
+        assert_eq!(catalog.skill_id(9), None);
     }
 
     #[test]
@@ -620,6 +692,78 @@ mod tests {
             )
             .expect("boundary minutes");
             assert_eq!(catalog.meta(SkillId(1)).unwrap().minutes, minutes);
+        }
+    }
+
+    #[test]
+    fn original_hundred_entries_are_byte_for_byte_unchanged() {
+        let starter = include_str!("../../tests/fixtures/starter_skills.json");
+        let current = include_str!("../../skills.json");
+        assert!(
+            starter.ends_with("\n]\n"),
+            "starter fixture should be the original file"
+        );
+        // Drop the closing newline, bracket, and newline. The last original
+        // object's bytes, including its closing brace, stay as they were.
+        let prefix = &starter[..starter.len() - 3];
+        assert!(
+            current.starts_with(prefix),
+            "the original 100 skills changed"
+        );
+        assert!(
+            current[prefix.len()..].starts_with(",\n"),
+            "new skills must be appended after the original entries"
+        );
+
+        let starter_values: Vec<serde_json::Value> = serde_json::from_str(starter).unwrap();
+        let current_values: Vec<serde_json::Value> = serde_json::from_str(current).unwrap();
+        assert_eq!(starter_values.len(), 100);
+        assert!(current_values.len() > starter_values.len());
+        assert_eq!(&current_values[..100], &starter_values[..]);
+
+        let starter_ids: std::collections::BTreeSet<u64> = starter_values
+            .iter()
+            .map(|skill| skill["id"].as_u64().unwrap())
+            .collect();
+        for skill in &current_values[100..] {
+            let id = skill["id"].as_u64().unwrap();
+            assert!(
+                id >= 2000,
+                "added skill {id} is outside the Rust-track range"
+            );
+            assert!(!starter_ids.contains(&id), "added skill {id} collides");
+            let keys: Vec<_> = skill.as_object().unwrap().keys().cloned().collect();
+            assert_eq!(keys, ["id", "name", "parent_id"]);
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ListedSkill {
+        id: u32,
+        name: String,
+        parent_id: Option<u32>,
+    }
+
+    #[test]
+    fn added_skills_are_listed_in_the_readme() {
+        let current: Vec<ListedSkill> =
+            serde_json::from_str(include_str!("../../skills.json")).unwrap();
+        let readme = include_str!("../../README.md");
+        assert!(current.len() > 100);
+        let names: std::collections::BTreeMap<u32, &str> = current
+            .iter()
+            .map(|skill| (skill.id, skill.name.as_str()))
+            .collect();
+        for skill in &current[100..] {
+            let parent = match skill.parent_id {
+                Some(id) => names[&id],
+                None => "—",
+            };
+            let row = format!("| {} | {} | {} |", skill.id, skill.name, parent);
+            assert!(
+                readme.contains(&row),
+                "README does not list added skill {row}"
+            );
         }
     }
 }
