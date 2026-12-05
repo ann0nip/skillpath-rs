@@ -1,7 +1,13 @@
+#![warn(clippy::unwrap_used, clippy::expect_used)]
+
+use anyhow::Context;
 use axum::{routing::get, Json, Router};
+use learning_path_service::config::{Config, LLM_API_KEY};
 use learning_path_service::SkillGraph;
 use serde_json::{json, Value};
 use std::sync::Arc;
+
+const ADDR: &str = "0.0.0.0:3000";
 
 #[derive(Clone)]
 struct AppState {
@@ -17,12 +23,19 @@ async fn health() -> Json<Value> {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
+
+    let config = Config::from_env().context("invalid configuration")?;
+    if config.llm.is_configured() {
+        tracing::info!(model = %config.llm.model, "LLM configured");
+    } else {
+        tracing::warn!("LLM not configured ({LLM_API_KEY} is not set), running on rules");
+    }
 
     // Load and validate skills.json at startup
     let skill_graph =
-        SkillGraph::load_from_file("skills.json").expect("Failed to load skills.json");
+        SkillGraph::load_from_file("skills.json").context("failed to load skills.json")?;
 
     tracing::info!(
         "Loaded {} skills from skills.json",
@@ -37,12 +50,12 @@ async fn main() {
         .route("/health", get(health))
         .with_state(state);
 
-    let addr = "0.0.0.0:3000";
-    let listener = tokio::net::TcpListener::bind(addr)
+    let listener = tokio::net::TcpListener::bind(ADDR)
         .await
-        .expect("Failed to bind to address");
+        .with_context(|| format!("failed to bind to {ADDR}"))?;
 
-    tracing::info!("Server listening on {}", addr);
+    tracing::info!("Server listening on {}", ADDR);
 
-    axum::serve(listener, app).await.expect("Server failed");
+    axum::serve(listener, app).await.context("server failed")?;
+    Ok(())
 }

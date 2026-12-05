@@ -35,6 +35,22 @@ cargo run
 # Server starts on http://localhost:3000
 ```
 
+## Configuration
+
+Every setting is an environment variable, read once at startup in `src/config.rs`. An unset or blank variable uses its default, and a bad value stops startup with a message that names the variable. The app does not load `.env` by itself: copy `.env.example` to `.env`, fill it in, and run `set -a; . ./.env; set +a; cargo run`.
+
+The LLM client arrives in a later step. For now the LLM variables are read and checked, and startup logs whether a key is set.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `LLM_API_KEY` | none | Key for the LLM provider. Without it the app runs on rules only and says so. It is never logged. |
+| `LLM_BASE_URL` | `https://api.x.ai/v1` | Base URL of an OpenAI-compatible chat completions API. |
+| `LLM_MODEL` | `grok-4.20-0309-non-reasoning` | Model id sent with each request. A dated xAI release, so the model does not change under the app. |
+| `LLM_TIMEOUT_MS` | `8000` | Time limit for one LLM attempt, in milliseconds. |
+| `LLM_TEMPERATURE` | `0` | Sampling temperature, from 0 to 2. 0 keeps answers as repeatable as the provider allows. |
+| `LLM_JSON_MODE` | `json_object` | How the request asks for JSON: `none`, `json_object` or `json_schema`. Replies are parsed and checked either way. |
+| `SKILLPATH_BLOCK_MINUTES` | `20` | The longest study block, in minutes. A longer step is split into parts. |
+
 ## Verification
 
 ```bash
@@ -72,6 +88,9 @@ curl http://localhost:3000/health
 ├── src/
 │   ├── main.rs          # Axum server entry point
 │   ├── lib.rs           # Library root
+│   ├── config.rs        # Environment variables, read once at startup
+│   ├── domain/          # Deterministic planning core (empty for now)
+│   ├── llm/             # LLM advisor (empty for now)
 │   ├── error.rs         # Error types (thiserror)
 │   └── skill_graph.rs   # Skill graph with validation & tests
 ├── docs/                # Challenge docs from starter kit
