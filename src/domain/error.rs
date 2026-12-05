@@ -79,3 +79,21 @@ pub enum CatalogError {
     #[error("skill {0} is reachable from a goal but has no curated metadata")]
     Uncurated(SkillId),
 }
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum PlanError {
+    #[error("unknown skill {0}")]
+    UnknownSkill(SkillId),
+
+    #[error("minutes per day must be at least 1")]
+    NoDailyMinutes,
+
+    #[error("days per week must be from 1 to 7")]
+    BadDaysPerWeek,
+
+    #[error("the schedule ran out of calendar days")]
+    DateOverflow,
+
+    #[error("hard prerequisites cycle through skill {0}")]
+    CyclicPrerequisites(SkillId),
+}
