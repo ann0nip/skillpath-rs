@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn embedded_catalog_validates() {
         let catalog = Catalog::from_embedded().expect("embedded catalog should validate");
-        assert_eq!(catalog.skill_count(), 111);
+        assert_eq!(catalog.skill_count(), 114);
         assert_eq!(catalog.goals().len(), 4);
         assert_eq!(catalog.goals()[0].id, "rust-backend");
         assert_eq!(
@@ -477,6 +477,37 @@ mod tests {
             .requires
             .iter()
             .any(|prereq| prereq.kind == PrereqKind::Soft));
+    }
+
+    #[test]
+    fn the_rust_track_groups_language_async_and_web() {
+        let catalog = Catalog::from_embedded().expect("catalog");
+        assert_eq!(catalog.skill_name(SkillId(2011)), Some("Language core"));
+        assert_eq!(catalog.skill_name(SkillId(2012)), Some("Async"));
+        assert_eq!(catalog.skill_name(SkillId(2013)), Some("Web and tooling"));
+        assert_eq!(catalog.parent(SkillId(2011)), Some(SkillId(2000)));
+        assert_eq!(catalog.parent(SkillId(2012)), Some(SkillId(2000)));
+        assert_eq!(catalog.parent(SkillId(2013)), Some(SkillId(2000)));
+        for id in 2001..=2005 {
+            assert_eq!(
+                catalog.parent(SkillId(id)),
+                Some(SkillId(2011)),
+                "skill {id}"
+            );
+        }
+        for id in [2006, 2007] {
+            assert_eq!(catalog.parent(SkillId(id)), Some(SkillId(2012)));
+        }
+        for id in [2008, 2009, 2010] {
+            assert_eq!(catalog.parent(SkillId(id)), Some(SkillId(2013)));
+        }
+        for id in 2000..=2013 {
+            let hard = catalog.hard_prereqs(SkillId(id));
+            assert!(
+                !hard.iter().any(|prereq| (2011..=2013).contains(&prereq.0)),
+                "skill {id} treats a grouping parent as a prerequisite"
+            );
+        }
     }
 
     #[test]

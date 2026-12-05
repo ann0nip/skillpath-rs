@@ -507,51 +507,66 @@
   {
     "id": 2001,
     "name": "Ownership",
-    "parent_id": 2000
+    "parent_id": 2011
   },
   {
     "id": 2002,
     "name": "Borrowing",
-    "parent_id": 2000
+    "parent_id": 2011
   },
   {
     "id": 2003,
     "name": "Lifetimes",
-    "parent_id": 2000
+    "parent_id": 2011
   },
   {
     "id": 2004,
     "name": "Traits",
-    "parent_id": 2000
+    "parent_id": 2011
   },
   {
     "id": 2005,
     "name": "Error handling",
-    "parent_id": 2000
+    "parent_id": 2011
   },
   {
     "id": 2006,
     "name": "Async/await in Rust",
-    "parent_id": 2000
+    "parent_id": 2012
   },
   {
     "id": 2007,
     "name": "Tokio",
-    "parent_id": 2000
+    "parent_id": 2012
   },
   {
     "id": 2008,
     "name": "Axum",
-    "parent_id": 2000
+    "parent_id": 2013
   },
   {
     "id": 2009,
     "name": "Serde",
-    "parent_id": 2000
+    "parent_id": 2013
   },
   {
     "id": 2010,
     "name": "Cargo and testing",
+    "parent_id": 2013
+  },
+  {
+    "id": 2011,
+    "name": "Language core",
+    "parent_id": 2000
+  },
+  {
+    "id": 2012,
+    "name": "Async",
+    "parent_id": 2000
+  },
+  {
+    "id": 2013,
+    "name": "Web and tooling",
     "parent_id": 2000
   }
 ]

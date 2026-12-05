@@ -227,8 +227,16 @@ mod tests {
         let current: Vec<Skill> = serde_json::from_str(include_str!("../skills.json")).unwrap();
         let readme = include_str!("../README.md");
         assert!(current.len() > 100);
+        let names: std::collections::BTreeMap<u32, &str> = current
+            .iter()
+            .map(|skill| (skill.id, skill.name.as_str()))
+            .collect();
         for skill in &current[100..] {
-            let row = format!("| {} | {} |", skill.id, skill.name);
+            let parent = match skill.parent_id {
+                Some(id) => names[&id],
+                None => "—",
+            };
+            let row = format!("| {} | {} | {} |", skill.id, skill.name, parent);
             assert!(
                 readme.contains(&row),
                 "README does not list added skill {row}"
