@@ -126,4 +126,10 @@ pub enum PlanError {
 
     #[error("revision {0} already exists")]
     DuplicateRevision(RevisionId),
+
+    #[error("revision {0} breaks the parent chain")]
+    BrokenRevisionChain(RevisionId),
+
+    #[error("there is no revision to append to")]
+    EmptyRevisionLog,
 }

@@ -7,7 +7,8 @@ use super::gap::{force_skills, skills_to_plan};
 use super::plan::{finalize, next_study_day_after, plan, Plan};
 use super::types::{Goal, GoalId, Profile, RevisionId, RevisionSource, SkillId};
 use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Utc};
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
 
@@ -105,10 +106,59 @@ pub struct RevisionLog {
 }
 
 impl RevisionLog {
-    pub fn start(revision: PlanRevision) -> Self {
-        Self {
-            revisions: vec![revision],
+    /// One valid revision. A parent on that revision is rejected.
+    pub fn start(revision: PlanRevision) -> Result<Self, PlanError> {
+        Self::from_revisions(vec![revision])
+    }
+
+    /// Checks that ids are unique and that each revision's parent is the
+    /// previous revision. The first revision has no parent.
+    pub fn from_revisions(revisions: Vec<PlanRevision>) -> Result<Self, PlanError> {
+        let mut seen = BTreeSet::new();
+        for (index, revision) in revisions.iter().enumerate() {
+            if !seen.insert(revision.id) {
+                return Err(PlanError::DuplicateRevision(revision.id));
+            }
+            if index == 0 {
+                if revision.parent.is_some() {
+                    return Err(PlanError::BrokenRevisionChain(revision.id));
+                }
+                continue;
+            }
+            let previous = &revisions[index - 1];
+            if revision.parent != Some(previous.id) || revision.id <= previous.id {
+                return Err(PlanError::BrokenRevisionChain(revision.id));
+            }
         }
+        Ok(Self { revisions })
+    }
+
+    /// Appends a revision with the next id. The goal id is copied from the tip.
+    pub fn append(
+        &mut self,
+        source: RevisionSource,
+        plan: Plan,
+        clock: &dyn Clock,
+    ) -> Result<RevisionId, PlanError> {
+        let Some(latest) = self.revisions.last() else {
+            return Err(PlanError::EmptyRevisionLog);
+        };
+        let Some(next) = latest.id.0.checked_add(1) else {
+            return Err(PlanError::DuplicateRevision(latest.id));
+        };
+        let id = RevisionId(next);
+        if self.revisions.iter().any(|existing| existing.id == id) {
+            return Err(PlanError::DuplicateRevision(id));
+        }
+        self.revisions.push(PlanRevision {
+            id,
+            parent: Some(latest.id),
+            source,
+            goal_id: latest.goal_id.clone(),
+            created_at: clock.now(),
+            plan,
+        });
+        Ok(id)
     }
 
     pub fn revisions(&self) -> &[PlanRevision] {
@@ -140,6 +190,25 @@ impl RevisionLog {
         }
         self.revisions.push(revision);
         Ok(())
+    }
+}
+
+impl Serialize for RevisionLog {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        self.revisions.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RevisionLog {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let revisions = Vec::<PlanRevision>::deserialize(deserializer)?;
+        Self::from_revisions(revisions).map_err(D::Error::custom)
     }
 }
 
@@ -731,7 +800,7 @@ mod tests {
         assert_eq!(revision, snapshot);
         assert!(next.plan.eta > snapshot.plan.eta);
 
-        let mut log = RevisionLog::start(snapshot.clone());
+        let mut log = RevisionLog::start(snapshot.clone()).expect("log");
         log.record(next).expect("append");
         assert_eq!(log.revisions()[0], snapshot);
         assert_eq!(log.revisions().len(), 2);
@@ -960,6 +1029,45 @@ mod tests {
         assert_eq!(kept.blocks, kept_blocks);
         assert_eq!(kept.done_blocks, 1);
         assert_eq!(kept.minutes, 50);
+    }
+
+    #[test]
+    fn from_revisions_rejects_a_bad_parent() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = web_plan(&clock, 7);
+        let mut child = replan_missed_day(&revision, &profile, &clock).expect("child");
+        child.parent = Some(RevisionId(99));
+        let err =
+            RevisionLog::from_revisions(vec![revision.clone(), child.clone()]).expect_err("parent");
+        assert_eq!(err, PlanError::BrokenRevisionChain(child.id));
+
+        let json = serde_json::to_string(&vec![revision, child]).expect("serialize");
+        let parsed = serde_json::from_str::<RevisionLog>(&json);
+        assert!(parsed.is_err(), "a bad parent must not deserialize");
+    }
+
+    #[test]
+    fn append_hands_out_the_next_id() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, _, revision) = web_plan(&clock, 7);
+        let mut log = RevisionLog::from_revisions(vec![revision.clone()]).expect("log");
+        let plan = revision.plan.clone();
+        let second = log
+            .append(RevisionSource::Replan, plan.clone(), &clock)
+            .expect("second");
+        let third = log
+            .append(RevisionSource::UserEdit, plan, &clock)
+            .expect("third");
+        assert_eq!(second, RevisionId(revision.id.0 + 1));
+        assert_eq!(third, RevisionId(revision.id.0 + 2));
+        assert_eq!(log.revisions()[1].parent, Some(revision.id));
+        assert_eq!(log.revisions()[2].parent, Some(second));
+        assert_eq!(log.revisions()[1].source, RevisionSource::Replan);
+        assert_eq!(log.revisions()[2].id, third);
+
+        let json = serde_json::to_string(&log).expect("serialize log");
+        let back: RevisionLog = serde_json::from_str(&json).expect("deserialize log");
+        assert_eq!(back, log);
     }
 
     #[test]
