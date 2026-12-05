@@ -3,6 +3,7 @@ name = "learning_path_service"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
+resolver = "3"
 
 [lib]
 name = "learning_path_service"
@@ -13,7 +14,11 @@ name = "learning_path_service"
 path = "src/main.rs"
 
 [dependencies]
+async-trait = "0.1.92"
 axum = "0.8.9"
+chrono = { version = "0.4.45", features = ["serde"] }
+fastrand = "2.5.0"
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0.21"
