@@ -102,7 +102,10 @@ mkdir -p "$out_dir"
 # export killed before the trap runs leaves its temp file in var/ only.
 mkdir -p var
 out=$(mktemp "var/.export.XXXXXX")
-trap 'rm -f "$out"' EXIT
+# bash 3.2 exits 0 when an unbound variable stops a script that has an EXIT
+# trap, and $? in the trap reads 0 too. Any exit while this trap is set is a
+# failure, so it exits 1 unless the script reached its last line.
+trap 'rm -f "$out"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 
 account_name=$(id -un)
 account_dash=${account_name//_/-}
@@ -461,3 +464,5 @@ count_placeholder "<secret>"
 count_placeholder "<user>"
 count_placeholder "<link>"
 echo "wrote=${out}"
+# The trap is already cleared here, but the flag means the same in every script.
+finished=1

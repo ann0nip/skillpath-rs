@@ -30,7 +30,10 @@ cut_report=$(mktemp)
 case_input=$(mktemp)
 keyed_shapes=$(mktemp)
 keyed_shapes_dir=$(mktemp -d)
-trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir"' EXIT
+# bash 3.2 exits 0 when an unbound variable stops a script that has an EXIT
+# trap, and $? in the trap reads 0 too. Tests that stop early would then pass,
+# so the trap exits 1 unless the last line set finished=1.
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 
 # The export is built in var/ and moved out only after every check passes. A
 # failed export must leave no temp file there either.
@@ -870,3 +873,4 @@ expect_redaction_hit "the escaped signature block" "{${content_key}:${dq}${sig_b
 expect_redaction_hit "a signature block cut after its start" "$(printf 'gpgsig %s\n %s\n' "$sig_begin" "$sig_line1")"
 expect_redaction_hit "a signature block cut before its end" "$(printf ' %s\n %s\n' "$sig_line2" "$sig_end")"
 echo "session export test: account and SSH scan ok"
+finished=1

@@ -76,7 +76,11 @@ is_skipped() {
 }
 
 hits_file=$(mktemp)
-trap 'rm -f "$hits_file"' EXIT
+# bash 3.2 exits 0 when an unbound variable stops a script that has an EXIT
+# trap, and $? in the trap reads 0 too. A scan that stops early would then
+# pass. finished=1 is set only where the scan picks its own exit code, so any
+# other exit fails.
+trap 'rm -f "$hits_file"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 
 note_line() {
   printf '%s:%s\n' "$1" "$2" >> "$hits_file"
@@ -254,12 +258,14 @@ if [[ "${1:-}" == "--cached" ]]; then
 elif [[ "${1:-}" == "--commits" ]]; then
   if [[ -z "${2:-}" ]]; then
     echo "redaction scan: --commits needs a revision range" >&2
+    finished=1
     exit 2
   fi
   scan_commits "$2"
 elif [[ "${1:-}" == "--from-env" ]]; then
   if [[ -z "${2:-}" ]]; then
     echo "redaction scan: --from-env needs a variable name" >&2
+    finished=1
     exit 2
   fi
   scan_env_body "$2"
@@ -279,6 +285,8 @@ else
   done < <(git ls-files -z)
 fi
 
+# The scan ran to the end. The exits below are its result.
+finished=1
 if [[ ! -s "$hits_file" ]]; then
   echo "redaction scan: ok"
   exit 0
