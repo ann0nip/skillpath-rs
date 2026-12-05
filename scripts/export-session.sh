@@ -211,7 +211,7 @@ account_text_re = re.compile(
 # body, which always starts with AAAA. Matched by that shape, not by a list of
 # types, so ssh-dss, certificates and sk-ecdsa keys are covered too. Prose
 # such as "an ssh-rsa key" is kept. The type must start a word, so a word
-# such as task-runner is kept, but it may follow an escaped newline, return or
+# such as disk-image is kept, but it may follow an escaped newline, return or
 # tab, as in a list of keys inside JSON text.
 ssh_key_re = re.compile(
     r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:ssh|ecdsa|sk)-[A-Za-z0-9.@-]+\s+AAAA[A-Za-z0-9+/]{8,}={0,3}"
