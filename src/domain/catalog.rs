@@ -145,7 +145,25 @@ fn index_skills(records: Vec<SkillRecord>) -> Result<BTreeMap<SkillId, SkillNode
             }
         }
     }
+    check_parent_cycles(&skills)?;
     Ok(skills)
+}
+
+fn check_parent_cycles(skills: &BTreeMap<SkillId, SkillNode>) -> Result<(), CatalogError> {
+    for start in skills.keys().copied() {
+        let mut seen = BTreeSet::new();
+        let mut current = start;
+        loop {
+            if !seen.insert(current) {
+                return Err(CatalogError::ParentCycle(start));
+            }
+            let Some(parent) = skills.get(&current).and_then(|skill| skill.parent_id) else {
+                break;
+            };
+            current = parent;
+        }
+    }
+    Ok(())
 }
 
 fn index_meta(
@@ -551,6 +569,14 @@ mod tests {
         assert!(defaults.requires.is_empty());
         assert!(defaults.transfers_from.is_empty());
         assert_eq!(catalog.parent(SkillId(2)), Some(SkillId(1)));
+    }
+
+    #[test]
+    fn a_parent_cycle_is_rejected() {
+        let skills = skill_json(&[(1, "A", Some(2)), (2, "B", Some(1))]);
+        let err = Catalog::from_strs(&skills, "[]", "[]").unwrap_err();
+        assert_no_path(&err);
+        assert!(matches!(err, CatalogError::ParentCycle(_)));
     }
 
     #[test]

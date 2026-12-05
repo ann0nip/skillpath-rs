@@ -26,6 +26,9 @@ pub enum CatalogError {
     #[error("skill {skill} lists parent {parent}, which is not a skill")]
     MissingParent { skill: SkillId, parent: SkillId },
 
+    #[error("parent links cycle through skill {0}")]
+    ParentCycle(SkillId),
+
     #[error("duplicate metadata for skill {0}")]
     DuplicateMeta(SkillId),
 
