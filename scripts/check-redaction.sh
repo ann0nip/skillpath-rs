@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Scan tracked files for home paths, emails, Cursor session ids, account ids,
-# and token-shaped strings. Prints file:line for each hit and never prints the match itself.
+# account values, SSH public keys and signatures, and token-shaped strings.
+# Prints file:line for each hit and never prints the match itself.
 # Cargo.lock is skipped. The only allow-listed content file is the synthetic
 # session fixture. Docs use /Users/<name> and example.com / example.org.
 # Bash 3.2: hits are a plain list, not an associative array.
@@ -26,6 +27,8 @@ avatar_host='avatars.githubusercontent.com'
 avatar_user='/u/'
 login_word='login'
 id_word='id'
+account_word='account'
+sig_word='SIGNATURE'
 
 home_pattern="${users_prefix}[A-Za-z0-9]|${home_prefix}[A-Za-z0-9]"
 # URL-encoded /Users/ and /home/ prefixes. The character class keeps this file free of a literal.
@@ -41,6 +44,17 @@ avatar_pattern="${avatar_host}${avatar_user}[0-9]+"
 sp='[[:space:]]*'
 login_id_pattern="\"${login_word}\"${sp}:${sp}\"[^\"]*\"${sp},${sp}\"${id_word}\"${sp}:${sp}[0-9]+"
 login_id_esc_pattern="\\\\\"${login_word}\\\\\"${sp}:${sp}\\\\\"[^\\\\\"]*\\\\\"${sp},${sp}\\\\\"${id_word}\\\\\"${sp}:${sp}[0-9]+"
+# An account value other than the <id> placeholder: a string or a number, with
+# raw quotes or with the escaped quotes of JSON text inside a string, nested
+# any number of times (one or more backslashes). A null is not a hit. Matched
+# by key, so a sha256 checksum elsewhere is not a hit.
+account_pattern="\"${account_word}\"${sp}:${sp}(\"[^\"<]|-?[0-9])"
+account_esc_pattern="(\\\\)+\"${account_word}(\\\\)+\"${sp}:${sp}((\\\\)+\"[^\"<\\\\]|-?[0-9])"
+# An SSH public key type followed by its base64 body, which starts with AAAA.
+ssh_key_pattern='(ssh-ed25519|ssh-rsa|ecdsa-sha2-[A-Za-z0-9-]+|sk-ssh-[A-Za-z0-9-]+)(@openssh\.com)?[[:space:]]+AAAA[A-Za-z0-9+/]{8,}'
+# Either marker of an SSH signature block. The export replaces a whole block,
+# so a marker left behind means a block it could not match, such as a cut one.
+ssh_sig_pattern="-----(BEGIN|END) SSH ${sig_word}-----"
 
 # Keep this list small. Docs are not skipped: their examples are written so the
 # patterns do not match. Only the synthetic fixture holds real-looking samples.
@@ -141,6 +155,10 @@ scan_file() {
   scan_pattern "$file" "$avatar_pattern"
   scan_login_pattern "$file" "$login_id_pattern"
   scan_login_pattern "$file" "$login_id_esc_pattern"
+  scan_pattern "$file" "$account_pattern"
+  scan_pattern "$file" "$account_esc_pattern"
+  scan_pattern "$file" "$ssh_key_pattern"
+  scan_pattern "$file" "$ssh_sig_pattern"
   scan_emails "$file"
 }
 

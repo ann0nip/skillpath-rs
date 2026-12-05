@@ -759,3 +759,60 @@ expect_redaction_hit "the escaped login id" "$login_esc_json"
 expect_redaction_hit "the spaced login id" "$login_spaced"
 expect_redaction_hit "the spaced escaped login id" "$login_esc_spaced"
 expect_redaction_hit "the agent path link" "$agent_link"
+
+# The scan fails on an account value, an SSH public key and an SSH signature
+# marker, raw and as JSON text inside a string. It passes the <id>
+# placeholder, a null account, a sha256 checksum and prose that names a key
+# type, or every clean export would fail. Values are joined at run time.
+expect_redaction_clean() {
+  local label="$1"
+  local contents="$2"
+  local file status
+  file=$(mktemp)
+  printf '%s\n' "$contents" > "$file"
+  status=0
+  "$BASH" scripts/check-redaction.sh "$file" >/dev/null 2>&1 || status=$?
+  rm -f "$file"
+  if [[ "$status" -ne 0 ]]; then
+    echo "session export test: ${label} was a scan hit (exit ${status})" >&2
+    exit 1
+  fi
+}
+acct_hex="${acct_piece}${acct_piece}${acct_piece}${acct_piece}"
+acct_raw="${dq}account${dq}"
+acct_esc="${esc_q}account${esc_q}"
+content_key="${dq}content${dq}"
+expect_redaction_hit "the account value" "{${dq}type${dq}:${dq}api-request${dq},${acct_raw}:${dq}${acct_hex}${dq}}"
+expect_redaction_hit "the account number" "{${acct_raw}: 12345678}"
+expect_redaction_hit "the escaped account value" "{${content_key}:${dq}{${acct_esc}: ${esc_q}${acct_hex}${esc_q}}${dq}}"
+# JSON text inside JSON text: each quote has three backslashes in the file.
+esc3_q="${bs}${bs}${bs}${dq}"
+expect_redaction_hit "the double-escaped account value" "{${content_key}:${dq}{${esc_q}stdout${esc_q}:${esc_q}{${esc3_q}account${esc3_q}: ${esc3_q}${acct_hex}${esc3_q}}${esc_q}}${dq}}"
+expect_redaction_clean "the account placeholder" "{${acct_raw}:${dq}<id>${dq},${content_key}:${dq}{${acct_esc}:${esc_q}<id>${esc_q}}${dq}}"
+expect_redaction_clean "the double-escaped account placeholder" "{${content_key}:${dq}{${esc3_q}account${esc3_q}: ${esc3_q}<id>${esc3_q}}${dq}}"
+expect_redaction_clean "a null account" "{${acct_raw}:null}"
+expect_redaction_clean "the sha256 checksum" "{${dq}sha256${dq}:${dq}${sum_hex}${dq},${content_key}:${dq}${sum_hex}  gitleaks_8.30.1_linux_x64.tar.gz${dq}}"
+
+at='@'
+pub_types=(ssh-ed25519 ssh-rsa ecdsa-sha2-nistp256 "sk-ssh-ed25519${at}openssh.com")
+pub_heads=(C3NzaC1lZDI1NTE5 B3NzaC1yc2E E2VjZHNhLXNoYTItbmlzdHAyNTY GnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t)
+i=0
+while [[ "$i" -lt 4 ]]; do
+  pub="${pub_types[$i]} AAAA${pub_heads[$i]}Qm${i}Xv7Lr2Kp9Tz4Wn6Hb8Jd"
+  expect_redaction_hit "the ${pub_types[$i]} key" "pub ${pub} laptop"
+  # Right after an escaped quote, so a rule that wants a space before the
+  # type misses it.
+  expect_redaction_hit "the escaped ${pub_types[$i]} key" "{${content_key}:${dq}{${esc_q}stdout${esc_q}:${esc_q}${pub}${esc_q}}${dq}}"
+  i=$((i + 1))
+done
+expect_redaction_clean "prose that names a key type" "Use an ssh-ed25519 key or an ssh-rsa key."
+
+sig_begin="${sig_dash}BEGIN SSH ${sig_word}${sig_dash}"
+sig_end="${sig_dash}END SSH ${sig_word}${sig_dash}"
+sig_line1='U1NIU0lHAAAAAQAAADMAAAAL'
+sig_line2='Vb7Rq2Lm9Xc4Tz8Kw1Hn6Jd3'
+expect_redaction_hit "the signature block" "$(printf 'tree abc\ngpgsig %s\n %s\n %s\n %s\n' "$sig_begin" "$sig_line1" "$sig_line2" "$sig_end")"
+expect_redaction_hit "the escaped signature block" "{${content_key}:${dq}${sig_begin}${bs}n${sig_line1}${bs}n${sig_line2}${bs}n${sig_end}${dq}}"
+expect_redaction_hit "a signature block cut after its start" "$(printf 'gpgsig %s\n %s\n' "$sig_begin" "$sig_line1")"
+expect_redaction_hit "a signature block cut before its end" "$(printf ' %s\n %s\n' "$sig_line2" "$sig_end")"
+echo "session export test: account and SSH scan ok"
