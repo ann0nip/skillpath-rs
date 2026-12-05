@@ -293,6 +293,70 @@ if not saw_separator:
 print("session export test: ok")
 PY
 
+exact_size=$(wc -c < "$out")
+exact_size=${exact_size//[[:space:]]/}
+limit_dir=$(mktemp -d)
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  SKILLPATH_EXPORT_MAX_BYTES="$exact_size" "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$limit_dir" --allow-no-gitleaks >/dev/null
+else
+  SKILLPATH_EXPORT_MAX_BYTES="$exact_size" "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$limit_dir" >/dev/null
+fi
+limit_name=$(ls -1 "$limit_dir")
+rm -rf "$limit_dir"
+if [[ "$limit_name" != "2026-12-04_batch-0_cursor.jsonl" ]]; then
+  echo "session export test: the exact size limit rejected the fixture" >&2
+  printf '%s\n' "$limit_name" >&2
+  exit 1
+fi
+
+small=$((exact_size - 1))
+fail_limit_dir=$(mktemp -d)
+limit_status=0
+limit_log=$(SKILLPATH_EXPORT_MAX_BYTES="$small" "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$fail_limit_dir" 2>&1) || limit_status=$?
+if [[ "$limit_status" -ne 1 ]]; then
+  echo "session export test: one byte over the limit exited ${limit_status}" >&2
+  printf '%s\n' "$limit_log" >&2
+  rm -rf "$fail_limit_dir"
+  exit 1
+fi
+size_msg="export-session: output is ${exact_size} bytes, over the ${small}-byte limit. Split the input at a line boundary."
+if [[ "$limit_log" != *"$size_msg"* ]]; then
+  echo "session export test: the size limit message was missing" >&2
+  printf '%s\n' "$limit_log" >&2
+  rm -rf "$fail_limit_dir"
+  exit 1
+fi
+if [[ -n "$(find "$fail_limit_dir" -mindepth 1 -print)" ]]; then
+  echo "session export test: an over-limit export left a file" >&2
+  find "$fail_limit_dir" >&2
+  rm -rf "$fail_limit_dir"
+  exit 1
+fi
+rm -rf "$fail_limit_dir"
+if [[ "$(export_temps)" != "$temps_before" ]]; then
+  echo "session export test: an over-limit export left a temp file in var/" >&2
+  exit 1
+fi
+
+abc_dir=$(mktemp -d)
+abc_status=0
+SKILLPATH_EXPORT_MAX_BYTES=abc "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$abc_dir" >/dev/null 2>&1 || abc_status=$?
+if [[ "$abc_status" -ne 2 ]]; then
+  echo "session export test: a non-integer size limit exited ${abc_status}" >&2
+  rm -rf "$abc_dir"
+  exit 1
+fi
+if [[ -n "$(find "$abc_dir" -mindepth 1 -print)" ]]; then
+  echo "session export test: a non-integer size limit left a file" >&2
+  rm -rf "$abc_dir"
+  exit 1
+fi
+rm -rf "$abc_dir"
+if [[ "$(export_temps)" != "$temps_before" ]]; then
+  echo "session export test: a non-integer size limit left a temp file in var/" >&2
+  exit 1
+fi
+
 # Missing gitleaks fails closed unless the flag is passed, and leaves no file.
 bare_path="/usr/bin:/bin"
 fail_dir=$(mktemp -d)

@@ -19,6 +19,7 @@ input=""
 out_dir="agent-sessions"
 given_date=""
 allow_no_gitleaks=0
+max_bytes=${SKILLPATH_EXPORT_MAX_BYTES:-12000000}
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
@@ -61,6 +62,10 @@ fi
 date_re='^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
 if [[ -n "$given_date" ]] && [[ ! "$given_date" =~ $date_re ]]; then
   usage
+fi
+if [[ ! "$max_bytes" =~ ^[1-9][0-9]*$ ]]; then
+  echo "export-session: SKILLPATH_EXPORT_MAX_BYTES must be a positive integer" >&2
+  exit 2
 fi
 
 if [[ -z "$input" ]]; then
@@ -357,6 +362,13 @@ for line_no, line in enumerate(parts, start=1):
         )
         sys.exit(1)
 PY
+
+out_bytes=$(wc -c < "$out")
+out_bytes=${out_bytes//[[:space:]]/}
+if [[ "$out_bytes" -gt "$max_bytes" ]]; then
+  echo "export-session: output is ${out_bytes} bytes, over the ${max_bytes}-byte limit. Split the input at a line boundary." >&2
+  exit 1
+fi
 
 "$BASH" scripts/check-redaction.sh "$out"
 

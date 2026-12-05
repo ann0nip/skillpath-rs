@@ -15,6 +15,8 @@ scripts/export-session.sh --tool claude --batch setup --input session.jsonl
 
 Prefer `--input`. `--batch` is `setup` or a number with an optional single letter (`2a`). `--out-dir` defaults to `agent-sessions`. Without `--date`, the name uses the earliest timestamp in the session, or today's UTC date when there is none.
 
+An export fails when the output is over 12 MB (12000000 bytes, or `SKILLPATH_EXPORT_MAX_BYTES`); split the input at a line boundary.
+
 With `--tool claude` and no `--input`, the script reads the newest `*.jsonl` in the Claude Code project folder for this repo. The folder name replaces every character that is not a letter or digit with `-`.
 
 The script replaces home paths (`/Users/<name>`, `/home/<name>`), email addresses, ids, and tokens with `<path>`, `<email>`, `<id>`, and `<secret>`. See [REDACTION.md](REDACTION.md).
