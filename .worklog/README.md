@@ -121,7 +121,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Add the Rust track in a free id range and keep the original 100 entries byte-for-byte. `SkillId` is a `u32` newtype. Curated prerequisites and Full/Partial transfers live in `skill_meta.json`; everything else gets defaults. Plans are append-only revisions with one semantic diff.
 - **Why:** The demo is a TypeScript developer aiming at a Rust backend. Numeric ids match the file. The same inputs always yield the same gap, order, durations and diff, with or without the LLM.
 - **Agent's role:** The agent wrote the skills, the catalog checks, and the pure functions. The developer reviews the curated graph.
-- **Commits:** `3d48ae4`, `9b3354f`, `875e4fa`, `5a1e04f`, `9ab2f3f`, `4cd3c0b`, `89167eb`, `474eee4`, `afb4822`, `ead2920`, `8b35d81`, `4c281eb`, `ecbcc69`, `1828c2d`, `0ddec52`, `caf69c7`, `9f6bbcd`, `23cb835`, `8514437`, `411edb8`, `acde8b3`, `b454f28`, `ac20b44`, `af2335b`, `afcfd71`, `c778716`
+- **Commits:** `3d48ae4`, `9b3354f`, `875e4fa`, `5a1e04f`, `9ab2f3f`, `4cd3c0b`, `89167eb`, `474eee4`, `afb4822`, `ead2920`, `8b35d81`, `4c281eb`, `ecbcc69`, `1828c2d`, `0ddec52`, `caf69c7`, `9f6bbcd`, `23cb835`, `8514437`, `411edb8`, `acde8b3`, `b454f28`, `ac20b44`, `af2335b`, `afcfd71`, `c778716`, `13d965a`, `63972e1`, `2cfc73a`, `b1ced21`, `3bd17ec`, `489d113`
 - **Looking back:** Too early to assess. The UI does not use the core yet.
 
 ## Anything else
