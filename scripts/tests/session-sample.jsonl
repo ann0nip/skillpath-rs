@@ -12,3 +12,6 @@
 {"role":"user","content":"see __AGENT_LINK__ and __BCID__"}
 {"type":"meta","timestamp":"2026-12-04T23:59:59.000Z"}
 {"role":"user","content":"project -Users-__DASHED__-Documents-notes"}
+{"role":"tool","content":"avatar https://avatars.githubusercontent.com/u/1234567?v=4"}
+{"role":"tool","content":"{\"login\":\"octo\",\"id\":7654321}"}
+{"role":"user","content":"open __AGENT_QLINK__"}

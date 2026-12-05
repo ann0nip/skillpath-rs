@@ -177,11 +177,18 @@ enc_re = re.compile(r"%2[Ff](?:Users|home)%2[Ff][A-Za-z0-9][^\s]*")
 path_re = re.compile(r"/(?:Users|home)/[A-Za-z0-9][^\s]*")
 # One dashed segment, or the account name after it has already become <user>.
 folder_re = re.compile(r"-(?:Users|home)-(?:[A-Za-z0-9._]+|<user>)-")
-agents_marker = "cursor.com/" + "agents/"
+# No trailing slash, so both /path and ?id= are agent links.
+agents_marker = "cursor.com/" + "agents"
 bcid_marker = "bc" + "Id="
 link_re = re.compile(
     r"(?:https?://)?\S*" + re.escape(agents_marker) + r"\S*"
     + r"|" + re.escape(bcid_marker) + r"\S*"
+)
+avatar_re = re.compile(r"avatars\.githubusercontent\.com/u/[0-9]+")
+login_id_re = re.compile(
+    r'("login":"[^"]*","id":)[0-9]+'
+    r"|"
+    r'(\\"login\\":\\"[^\\"]*\\",\\"id\\":)[0-9]+'
 )
 timestamp_re = re.compile(r"^\d{4}-\d{2}-\d{2}T")
 report_date = os.environ.get("REPORT_DATE") == "1"
@@ -218,6 +225,13 @@ def walk(value, key=None):
             walk(item)
 
 
+def replace_login_id(match):
+    prefix = match.group(1)
+    if prefix is None:
+        prefix = match.group(2)
+    return prefix + "<id>"
+
+
 def replace_user(text, needle):
     if not needle or len(needle) < 2:
         return text
@@ -226,6 +240,8 @@ def replace_user(text, needle):
 
 def redact_text(text):
     text = link_re.sub("<link>", text)
+    text = avatar_re.sub("avatars.githubusercontent.com/u/<id>", text)
+    text = login_id_re.sub(replace_login_id, text)
     text = secret_re.sub("<secret>", text)
     text = email_re.sub("<email>", text)
     text = bc_re.sub("<id>", text)

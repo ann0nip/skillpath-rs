@@ -76,7 +76,21 @@ host_name=$(hostname -s 2>/dev/null || hostname)
 repo_root=$(pwd -P)
 agents_host='cursor.com/'
 agents_path='agents/'
+agents_name='agents'
+qmark='?'
+id_key='id='
 agent_link="${agents_host}${agents_path}abc"
+agent_qlink="${agents_host}${agents_name}${qmark}${id_key}abc"
+agent_qmark="${agents_name}${qmark}${id_key}"
+avatar_host='avatars.githubusercontent.com'
+avatar_user='/u/'
+avatar_num='1234567'
+avatar_hit="${avatar_user}${avatar_num}"
+login_user='octo'
+login_num='7654321'
+login_key='"login":"'
+login_sep='","id":'
+login_json="${login_key}${login_user}${login_sep}${login_num}"
 bcid_name='bcId'
 bcid_key="${bcid_name}="
 bcid_value="${bcid_key}abc"
@@ -87,11 +101,11 @@ dashed_name="${dashed_head}-${dashed_tail}"
 printf '%s\n' "$extra_id" > "$extra_file"
 printf '%s\n' "$dashed_name" > "$users_file"
 
-python3 - "$fixture" "$work" "$token" "$account_name" "$account_dash" "$host_name" "$repo_root" "$extra_id" "$agent_link" "$bcid_value" "$dashed_name" <<'PY'
+python3 - "$fixture" "$work" "$token" "$account_name" "$account_dash" "$host_name" "$repo_root" "$extra_id" "$agent_link" "$bcid_value" "$dashed_name" "$agent_qlink" <<'PY'
 import json
 import sys
 
-src, dst, token, account, account_dash, host, repo, extra, agent_link, bcid_value, dashed_name = sys.argv[1:]
+src, dst, token, account, account_dash, host, repo, extra, agent_link, bcid_value, dashed_name, agent_qlink = sys.argv[1:]
 with open(src, encoding="utf-8", newline="\n") as handle:
     raw = handle.read().split("\n")
 if raw and raw[-1] == "":
@@ -103,6 +117,7 @@ replacements = (
     ("__REPO__", repo),
     ("__EXTRA_ID__", extra),
     ("__AGENT_LINK__", agent_link),
+    ("__AGENT_QLINK__", agent_qlink),
     ("__BCID__", bcid_value),
     ("__DASHED__", dashed_name),
 )
@@ -211,7 +226,8 @@ fi
 python3 - "$out" "$home_path" "$user_path" "$email" "$uuid" "$session_id" "$token" \
   "$gho_token" "$node_mdq" "$node_ukg" "$extra_id" "$enc_users" "$enc_home" \
   "$folder_users" "$folder_home" "$account_name" "$account_dash" "$host_name" "$repo_root" \
-  "$agent_link" "$bcid_key" "$dashed_name" "$dashed_tail" <<'PY'
+  "$agent_link" "$bcid_key" "$dashed_name" "$dashed_tail" \
+  "$avatar_hit" "$login_num" "$agent_qmark" <<'PY'
 import json
 import sys
 
@@ -220,6 +236,7 @@ import sys
     gho_token, node_mdq, node_ukg, extra_id, enc_users, enc_home,
     folder_users, folder_home, account, account_dash, host, repo,
     agent_link, bcid_key, dashed_name, dashed_tail,
+    avatar_hit, login_num, agent_qmark,
 ) = sys.argv[1:]
 with open(path, encoding="utf-8", newline="\n") as handle:
     text = handle.read()
@@ -246,12 +263,15 @@ banned = [
     (bcid_key, "agent link parameter"),
     (dashed_name, "dashed account name"),
     ("-<path>-" + dashed_tail + "-", "dashed account tail"),
+    (avatar_hit, "avatar account id"),
+    (login_num, "login account id"),
+    (agent_qmark, "agent query link"),
 ]
 for item, label in banned:
     if item and item in text:
         print("session export test: {0} was not replaced".format(label), file=sys.stderr)
         sys.exit(1)
-for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "-<path>-", "-<path>-Documents-", "./src/main.rs"):
+for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "-<path>-", "-<path>-Documents-", "./src/main.rs", "/u/<id>"):
     if placeholder not in text:
         print("session export test: missing {0}".format(placeholder), file=sys.stderr)
         sys.exit(1)
@@ -550,3 +570,22 @@ if [[ "$noprefix_status" -eq 0 ]] || ! grep -q '^README.md:' "$noprefix_out"; th
   exit 1
 fi
 rm -f "$noprefix_out"
+
+expect_redaction_hit() {
+  local label="$1"
+  local contents="$2"
+  local file status
+  file=$(mktemp)
+  printf '%s\n' "$contents" > "$file"
+  status=0
+  "$BASH" scripts/check-redaction.sh "$file" >/dev/null 2>&1 || status=$?
+  rm -f "$file"
+  if [[ "$status" -ne 1 ]]; then
+    echo "session export test: ${label} exited ${status}" >&2
+    exit 1
+  fi
+}
+expect_redaction_hit "the agent query link" "$agent_qlink"
+expect_redaction_hit "the avatar url" "https://${avatar_host}${avatar_user}${avatar_num}?v=4"
+expect_redaction_hit "the login id" "$login_json"
+expect_redaction_hit "the agent path link" "$agent_link"
