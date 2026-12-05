@@ -8,11 +8,9 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 
 **Foundation batch (batch 1):** Complete
 - ✅ Cargo crate skeleton with axum server
-- ✅ Load and validate `skills.json` into typed skill graph
 - ✅ Health endpoint
-- ✅ Unit tests for skill graph
 
-**Domain core:** Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. No pages yet. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
+**Domain core:** `main` loads a `Catalog` from the embedded JSON. Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. No pages yet. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
 
 **Next:** The rules-only UI, then the LLM advisor.
 
@@ -86,7 +84,7 @@ curl http://localhost:3000/health
 
 ```
 .
-├── skills.json          # Skill graph (100 starter skills plus the Rust track)
+├── skills.json          # Skills (100 starter entries plus the Rust track)
 ├── data/
 │   ├── skill_meta.json  # Minutes, hard and soft prerequisites, transfers
 │   └── goals.json       # Goal presets; the demo preset is first
@@ -95,9 +93,7 @@ curl http://localhost:3000/health
 │   ├── lib.rs           # Library root
 │   ├── config.rs        # Environment variables, read once at startup
 │   ├── domain/          # Catalog, gap, plan, revisions, and semantic diff
-│   ├── llm/             # LLM advisor (empty for now)
-│   ├── error.rs         # Error types (thiserror)
-│   └── skill_graph.rs   # Skill graph with validation & tests
+│   └── llm/             # LLM advisor (empty for now)
 ├── docs/                # Challenge docs from starter kit
 ├── .worklog/            # Decision log (judged artifact)
 └── AGENTS.md            # Agent instructions
@@ -129,7 +125,7 @@ The first 100 entries are the starter-kit graph, unchanged and in the original o
 | 2012 | Async | Rust |
 | 2013 | Web and tooling | Rust |
 
-The skill graph validates all parent references at startup. `data/skill_meta.json` and `data/goals.json` are embedded with it. Startup rejects an unknown id, a hard-prerequisite cycle, or a lesson length outside 10–240 minutes, and the error does not name a file path. Skills with no curated row get a 60 minute lesson and no prerequisites or transfers.
+The catalog validates all parent references at startup. `data/skill_meta.json` and `data/goals.json` are embedded with it. Startup rejects an unknown id, a hard-prerequisite cycle, or a lesson length outside 10–240 minutes, and the error does not name a file path. Skills with no curated row get a 60 minute lesson and no prerequisites or transfers.
 
 Goal presets, demo first:
 

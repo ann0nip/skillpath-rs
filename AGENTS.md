@@ -6,7 +6,7 @@ Learning path service for the Proxify Agentic Engineering Hackathon "Go beyond y
 
 **Stack:** Rust (all 5 core capabilities MUST be implemented in idiomatic Rust)
 
-**Current status:** Foundation batch complete. Capabilities 1-3 (profile, gap analysis, learning path) and capabilities 4-5 (progress tracking, agent feature) are implemented in future batches.
+**Current status:** The domain core is in `src/domain` (`Catalog`, gap, plan, revisions). `main` loads that catalog and serves `/health`. The rules-only UI and the LLM advisor are later batches.
 
 Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
 
@@ -95,8 +95,8 @@ No absolute paths, emails, hostnames, account IDs, session IDs or tokens in any 
 
 ## Architecture Notes
 
-- `src/skill_graph.rs`: Load and validate skills.json into typed graph
-- Future modules: profile storage, gap analyzer, path planner, progress tracker
+- `src/domain/`: `Catalog` from the embedded JSON, gap analysis, planning, revisions, and diff
+- `src/llm/`: LLM advisor, still empty
 - No `PathPlanner` trait. Deterministic core (`gap`, `plan`, `blocks`, `PlanRevision`, one semantic `diff`) and the `Llm` advisor (Timeout/Retry/Breaker/Chaos, deterministic fallback) are specified in `docs/design/DESIGN_v2.md` §4, §6, and §7. `docs/design/DESIGN_v2.1.md` wins where it conflicts.
 
 ## Rust gotchas

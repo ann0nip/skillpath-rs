@@ -675,4 +675,76 @@ mod tests {
             assert_eq!(catalog.meta(SkillId(1)).unwrap().minutes, minutes);
         }
     }
+
+    #[test]
+    fn original_hundred_entries_are_byte_for_byte_unchanged() {
+        let starter = include_str!("../../tests/fixtures/starter_skills.json");
+        let current = include_str!("../../skills.json");
+        assert!(
+            starter.ends_with("\n]\n"),
+            "starter fixture should be the original file"
+        );
+        // Drop the closing newline, bracket, and newline. The last original
+        // object's bytes, including its closing brace, stay as they were.
+        let prefix = &starter[..starter.len() - 3];
+        assert!(
+            current.starts_with(prefix),
+            "the original 100 skills changed"
+        );
+        assert!(
+            current[prefix.len()..].starts_with(",\n"),
+            "new skills must be appended after the original entries"
+        );
+
+        let starter_values: Vec<serde_json::Value> = serde_json::from_str(starter).unwrap();
+        let current_values: Vec<serde_json::Value> = serde_json::from_str(current).unwrap();
+        assert_eq!(starter_values.len(), 100);
+        assert!(current_values.len() > starter_values.len());
+        assert_eq!(&current_values[..100], &starter_values[..]);
+
+        let starter_ids: std::collections::BTreeSet<u64> = starter_values
+            .iter()
+            .map(|skill| skill["id"].as_u64().unwrap())
+            .collect();
+        for skill in &current_values[100..] {
+            let id = skill["id"].as_u64().unwrap();
+            assert!(
+                id >= 2000,
+                "added skill {id} is outside the Rust-track range"
+            );
+            assert!(!starter_ids.contains(&id), "added skill {id} collides");
+            let keys: Vec<_> = skill.as_object().unwrap().keys().cloned().collect();
+            assert_eq!(keys, ["id", "name", "parent_id"]);
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ListedSkill {
+        id: u32,
+        name: String,
+        parent_id: Option<u32>,
+    }
+
+    #[test]
+    fn added_skills_are_listed_in_the_readme() {
+        let current: Vec<ListedSkill> =
+            serde_json::from_str(include_str!("../../skills.json")).unwrap();
+        let readme = include_str!("../../README.md");
+        assert!(current.len() > 100);
+        let names: std::collections::BTreeMap<u32, &str> = current
+            .iter()
+            .map(|skill| (skill.id, skill.name.as_str()))
+            .collect();
+        for skill in &current[100..] {
+            let parent = match skill.parent_id {
+                Some(id) => names[&id],
+                None => "—",
+            };
+            let row = format!("| {} | {} | {} |", skill.id, skill.name, parent);
+            assert!(
+                readme.contains(&row),
+                "README does not list added skill {row}"
+            );
+        }
+    }
 }
