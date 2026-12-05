@@ -59,6 +59,28 @@ pub(crate) fn skills_to_plan(
     Ok(finish(items, goal, catalog))
 }
 
+/// Keeps `forced` skills in the set, even when the new goal no longer asks for them.
+pub(crate) fn force_skills(
+    mut gap: Gap,
+    forced: &BTreeSet<SkillId>,
+    profile: &Profile,
+    goal: &Goal,
+    catalog: &Catalog,
+) -> Gap {
+    let mut seen: BTreeSet<SkillId> = gap.skills.iter().map(|item| item.skill_id).collect();
+    for id in forced {
+        if seen.insert(*id) {
+            gap.skills.push(GapItem {
+                skill_id: *id,
+                current: profile.level(*id),
+                required: None,
+                goal_priority: usize::MAX,
+            });
+        }
+    }
+    finish(gap.skills, goal, catalog)
+}
+
 fn below_required(
     profile: &Profile,
     goal: &Goal,

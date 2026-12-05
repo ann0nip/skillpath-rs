@@ -1,6 +1,6 @@
 //! Failures from catalog validation and planning. Messages never include a path.
 
-use super::types::SkillId;
+use super::types::{RevisionId, SkillId};
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -96,4 +96,16 @@ pub enum PlanError {
 
     #[error("hard prerequisites cycle through skill {0}")]
     CyclicPrerequisites(SkillId),
+
+    #[error("skill {0} is not a step in the plan")]
+    StepNotInPlan(SkillId),
+
+    #[error("skill {0} is already done")]
+    AlreadyDone(SkillId),
+
+    #[error("revision {id} does not follow {parent}")]
+    NotAppended { id: RevisionId, parent: RevisionId },
+
+    #[error("revision {0} already exists")]
+    DuplicateRevision(RevisionId),
 }

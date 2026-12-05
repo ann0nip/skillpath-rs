@@ -12,7 +12,9 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 - ✅ Health endpoint
 - ✅ Unit tests for skill graph
 
-**Next batches:** Profile management, gap analysis, learning path generation, progress tracking, agent feature with LLM.
+**Domain core:** Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. No pages yet. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
+
+**Next:** The rules-only UI, then the LLM advisor.
 
 ## Stack Choice
 
@@ -92,7 +94,7 @@ curl http://localhost:3000/health
 │   ├── main.rs          # Axum server entry point
 │   ├── lib.rs           # Library root
 │   ├── config.rs        # Environment variables, read once at startup
-│   ├── domain/          # Deterministic planning core (empty for now)
+│   ├── domain/          # Catalog, gap, plan, revisions, and semantic diff
 │   ├── llm/             # LLM advisor (empty for now)
 │   ├── error.rs         # Error types (thiserror)
 │   └── skill_graph.rs   # Skill graph with validation & tests

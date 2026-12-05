@@ -220,6 +220,47 @@ pub(crate) fn finish_on(
     Err(PlanError::DateOverflow)
 }
 
+/// The next study day strictly after `day`.
+pub(crate) fn next_study_day_after(
+    day: NaiveDate,
+    days_per_week: u8,
+) -> Result<NaiveDate, PlanError> {
+    if !(1..=7).contains(&days_per_week) {
+        return Err(PlanError::BadDaysPerWeek);
+    }
+    let mut date = next_day(day)?;
+    for _ in 0..7 {
+        if is_study_day(date, days_per_week) {
+            return Ok(date);
+        }
+        date = next_day(date)?;
+    }
+    Err(PlanError::BadDaysPerWeek)
+}
+
+/// Study days strictly after `last_activity` and strictly before `today`.
+pub fn study_days_missed(
+    last_activity: NaiveDate,
+    today: NaiveDate,
+    days_per_week: u8,
+) -> Result<u32, PlanError> {
+    if !(1..=7).contains(&days_per_week) {
+        return Err(PlanError::BadDaysPerWeek);
+    }
+    if today <= last_activity {
+        return Ok(0);
+    }
+    let mut count = 0;
+    let mut date = next_day(last_activity)?;
+    while date < today {
+        if is_study_day(date, days_per_week) {
+            count += 1;
+        }
+        date = next_day(date)?;
+    }
+    Ok(count)
+}
+
 fn is_study_day(date: NaiveDate, days_per_week: u8) -> bool {
     date.weekday().num_days_from_monday() < u32::from(days_per_week)
 }
