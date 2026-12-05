@@ -1,0 +1,625 @@
+//! Embedded skill catalog. Validation reports ids and rules, never a file path.
+
+use super::error::CatalogError;
+use super::types::{Goal, PrereqKind, SkillId, SkillMeta};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Lowest curated lesson length, in minutes.
+pub const MIN_MINUTES: u16 = 10;
+/// Highest curated lesson length, in minutes.
+pub const MAX_MINUTES: u16 = 240;
+/// Lesson length used when a skill has no curated metadata.
+pub const DEFAULT_MINUTES: u16 = 60;
+
+#[derive(Debug, Clone)]
+struct SkillNode {
+    name: String,
+    parent_id: Option<SkillId>,
+}
+
+/// Skills, curated metadata, and goal presets. Every skill has metadata:
+/// curated rows where they exist, and [`DEFAULT_MINUTES`] with no edges otherwise.
+#[derive(Debug, Clone)]
+pub struct Catalog {
+    skills: BTreeMap<SkillId, SkillNode>,
+    metas: BTreeMap<SkillId, SkillMeta>,
+    goals: Vec<Goal>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillRecord {
+    id: SkillId,
+    name: String,
+    parent_id: Option<SkillId>,
+}
+
+impl Catalog {
+    /// Parses and validates the three JSON documents.
+    pub fn from_strs(skills: &str, meta: &str, goals: &str) -> Result<Self, CatalogError> {
+        let skills = parse_skills(skills)?;
+        let explicit = parse_meta(meta)?;
+        let goals = parse_goals(goals)?;
+        let skills = index_skills(skills)?;
+        let explicit = index_meta(explicit, &skills)?;
+        check_hard_cycle(&explicit)?;
+        check_goals(&goals, &skills)?;
+        check_curated(&goals, &explicit)?;
+        let metas = materialize(&skills, explicit);
+        Ok(Self {
+            skills,
+            metas,
+            goals,
+        })
+    }
+
+    /// The documents compiled into the binary.
+    pub fn from_embedded() -> Result<Self, CatalogError> {
+        Self::from_strs(
+            include_str!("../../skills.json"),
+            include_str!("../../data/skill_meta.json"),
+            include_str!("../../data/goals.json"),
+        )
+    }
+
+    pub fn skill_count(&self) -> usize {
+        self.skills.len()
+    }
+
+    pub fn contains(&self, id: SkillId) -> bool {
+        self.skills.contains_key(&id)
+    }
+
+    pub fn skill_name(&self, id: SkillId) -> Option<&str> {
+        self.skills.get(&id).map(|skill| skill.name.as_str())
+    }
+
+    pub fn parent(&self, id: SkillId) -> Option<SkillId> {
+        self.skills.get(&id).and_then(|skill| skill.parent_id)
+    }
+
+    pub fn meta(&self, id: SkillId) -> Option<&SkillMeta> {
+        self.metas.get(&id)
+    }
+
+    pub fn goals(&self) -> &[Goal] {
+        &self.goals
+    }
+
+    pub fn goal(&self, id: &str) -> Option<&Goal> {
+        self.goals.iter().find(|goal| goal.id == id)
+    }
+
+    /// Hard prerequisites only. Soft prerequisites do not order a plan.
+    pub fn hard_prereqs(&self, id: SkillId) -> Vec<SkillId> {
+        let Some(meta) = self.metas.get(&id) else {
+            return Vec::new();
+        };
+        meta.requires
+            .iter()
+            .filter(|prereq| prereq.kind == PrereqKind::Hard)
+            .map(|prereq| prereq.id)
+            .collect()
+    }
+}
+
+fn parse_skills(raw: &str) -> Result<Vec<SkillRecord>, CatalogError> {
+    serde_json::from_str(raw).map_err(|err| CatalogError::SkillsJson(err.to_string()))
+}
+
+fn parse_meta(raw: &str) -> Result<Vec<SkillMeta>, CatalogError> {
+    serde_json::from_str(raw).map_err(|err| CatalogError::MetaJson(err.to_string()))
+}
+
+fn parse_goals(raw: &str) -> Result<Vec<Goal>, CatalogError> {
+    serde_json::from_str(raw).map_err(|err| CatalogError::GoalsJson(err.to_string()))
+}
+
+fn index_skills(records: Vec<SkillRecord>) -> Result<BTreeMap<SkillId, SkillNode>, CatalogError> {
+    let mut skills = BTreeMap::new();
+    for record in records {
+        if record.name.trim().is_empty() {
+            return Err(CatalogError::EmptySkillName(record.id));
+        }
+        if record.parent_id == Some(record.id) {
+            return Err(CatalogError::SelfParent(record.id));
+        }
+        if skills
+            .insert(
+                record.id,
+                SkillNode {
+                    name: record.name,
+                    parent_id: record.parent_id,
+                },
+            )
+            .is_some()
+        {
+            return Err(CatalogError::DuplicateSkill(record.id));
+        }
+    }
+    for (id, skill) in &skills {
+        if let Some(parent) = skill.parent_id {
+            if !skills.contains_key(&parent) {
+                return Err(CatalogError::MissingParent { skill: *id, parent });
+            }
+        }
+    }
+    check_parent_cycles(&skills)?;
+    Ok(skills)
+}
+
+fn check_parent_cycles(skills: &BTreeMap<SkillId, SkillNode>) -> Result<(), CatalogError> {
+    for start in skills.keys().copied() {
+        let mut seen = BTreeSet::new();
+        let mut current = start;
+        loop {
+            if !seen.insert(current) {
+                return Err(CatalogError::ParentCycle(start));
+            }
+            let Some(parent) = skills.get(&current).and_then(|skill| skill.parent_id) else {
+                break;
+            };
+            current = parent;
+        }
+    }
+    Ok(())
+}
+
+fn index_meta(
+    records: Vec<SkillMeta>,
+    skills: &BTreeMap<SkillId, SkillNode>,
+) -> Result<BTreeMap<SkillId, SkillMeta>, CatalogError> {
+    let mut metas = BTreeMap::new();
+    for mut record in records {
+        if !skills.contains_key(&record.id) {
+            return Err(CatalogError::UnknownMetaSkill(record.id));
+        }
+        if !(MIN_MINUTES..=MAX_MINUTES).contains(&record.minutes) {
+            return Err(CatalogError::MinutesOutOfRange {
+                skill: record.id,
+                minutes: record.minutes,
+                min: MIN_MINUTES,
+                max: MAX_MINUTES,
+            });
+        }
+        check_prereqs(&record, skills)?;
+        check_transfers(&mut record, skills)?;
+        let id = record.id;
+        if metas.insert(id, record).is_some() {
+            return Err(CatalogError::DuplicateMeta(id));
+        }
+    }
+    Ok(metas)
+}
+
+fn check_prereqs(
+    record: &SkillMeta,
+    skills: &BTreeMap<SkillId, SkillNode>,
+) -> Result<(), CatalogError> {
+    let mut seen = BTreeSet::new();
+    for prereq in &record.requires {
+        if !skills.contains_key(&prereq.id) {
+            return Err(CatalogError::UnknownPrereq {
+                skill: record.id,
+                requires: prereq.id,
+            });
+        }
+        if !seen.insert(prereq.id) {
+            return Err(CatalogError::DuplicatePrereq {
+                skill: record.id,
+                requires: prereq.id,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn check_transfers(
+    record: &mut SkillMeta,
+    skills: &BTreeMap<SkillId, SkillNode>,
+) -> Result<(), CatalogError> {
+    let mut seen = BTreeSet::new();
+    for transfer in &mut record.transfers_from {
+        if !skills.contains_key(&transfer.from) {
+            return Err(CatalogError::UnknownTransfer {
+                skill: record.id,
+                from: transfer.from,
+            });
+        }
+        if !seen.insert(transfer.from) {
+            return Err(CatalogError::DuplicateTransfer {
+                skill: record.id,
+                from: transfer.from,
+            });
+        }
+        let why = transfer.why.trim().to_owned();
+        if why.is_empty() {
+            return Err(CatalogError::EmptyTransferReason {
+                skill: record.id,
+                from: transfer.from,
+            });
+        }
+        transfer.why = why;
+    }
+    Ok(())
+}
+
+fn check_goals(goals: &[Goal], skills: &BTreeMap<SkillId, SkillNode>) -> Result<(), CatalogError> {
+    let mut seen = BTreeSet::new();
+    for goal in goals {
+        if goal.id.trim().is_empty() {
+            return Err(CatalogError::EmptyGoalId);
+        }
+        if !seen.insert(goal.id.clone()) {
+            return Err(CatalogError::DuplicateGoal(goal.id.clone()));
+        }
+        if goal.name.trim().is_empty() {
+            return Err(CatalogError::EmptyGoalName(goal.id.clone()));
+        }
+        if goal.required.is_empty() {
+            return Err(CatalogError::EmptyGoal(goal.id.clone()));
+        }
+        let mut required = BTreeSet::new();
+        for skill in &goal.required {
+            if !skills.contains_key(&skill.skill_id) {
+                return Err(CatalogError::UnknownGoalSkill {
+                    goal: goal.id.clone(),
+                    skill: skill.skill_id,
+                });
+            }
+            if !required.insert(skill.skill_id) {
+                return Err(CatalogError::DuplicateGoalSkill {
+                    goal: goal.id.clone(),
+                    skill: skill.skill_id,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_hard_cycle(metas: &BTreeMap<SkillId, SkillMeta>) -> Result<(), CatalogError> {
+    if let Some(skill) = find_hard_cycle(metas) {
+        return Err(CatalogError::HardCycle(skill));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Color {
+    White,
+    Gray,
+    Black,
+}
+
+fn find_hard_cycle(metas: &BTreeMap<SkillId, SkillMeta>) -> Option<SkillId> {
+    let mut edges: BTreeMap<SkillId, Vec<SkillId>> = BTreeMap::new();
+    for (id, meta) in metas {
+        let hard: Vec<SkillId> = meta
+            .requires
+            .iter()
+            .filter(|prereq| prereq.kind == PrereqKind::Hard)
+            .map(|prereq| prereq.id)
+            .collect();
+        for prereq in &hard {
+            edges.entry(*prereq).or_default();
+        }
+        edges.insert(*id, hard);
+    }
+
+    let mut color: BTreeMap<SkillId, Color> = edges.keys().map(|id| (*id, Color::White)).collect();
+    let nodes: Vec<SkillId> = edges.keys().copied().collect();
+    for id in nodes {
+        if color.get(&id).copied() == Some(Color::White) {
+            if let Some(found) = visit(id, &edges, &mut color) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn visit(
+    id: SkillId,
+    edges: &BTreeMap<SkillId, Vec<SkillId>>,
+    color: &mut BTreeMap<SkillId, Color>,
+) -> Option<SkillId> {
+    color.insert(id, Color::Gray);
+    let next_ids = edges.get(&id).cloned().unwrap_or_default();
+    for next in next_ids {
+        match color.get(&next).copied().unwrap_or(Color::White) {
+            Color::Gray => return Some(id),
+            Color::Black => {}
+            Color::White => {
+                if let Some(found) = visit(next, edges, color) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    color.insert(id, Color::Black);
+    None
+}
+
+fn check_curated(
+    goals: &[Goal],
+    explicit: &BTreeMap<SkillId, SkillMeta>,
+) -> Result<(), CatalogError> {
+    let mut stack: Vec<SkillId> = goals
+        .iter()
+        .flat_map(|goal| goal.required.iter().map(|skill| skill.skill_id))
+        .collect();
+    let mut seen = BTreeSet::new();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(meta) = explicit.get(&id) else {
+            return Err(CatalogError::Uncurated(id));
+        };
+        for prereq in &meta.requires {
+            if prereq.kind == PrereqKind::Hard {
+                stack.push(prereq.id);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn materialize(
+    skills: &BTreeMap<SkillId, SkillNode>,
+    mut explicit: BTreeMap<SkillId, SkillMeta>,
+) -> BTreeMap<SkillId, SkillMeta> {
+    for id in skills.keys() {
+        explicit.entry(*id).or_insert_with(|| SkillMeta {
+            id: *id,
+            minutes: DEFAULT_MINUTES,
+            requires: Vec::new(),
+            transfers_from: Vec::new(),
+        });
+    }
+    explicit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::types::{PrereqKind, Strength};
+
+    fn skill_json(entries: &[(u32, &str, Option<u32>)]) -> String {
+        let body: Vec<String> = entries
+            .iter()
+            .map(|(id, name, parent)| {
+                let parent = match parent {
+                    Some(parent) => parent.to_string(),
+                    None => "null".to_string(),
+                };
+                format!(r#"{{"id":{id},"name":"{name}","parent_id":{parent}}}"#)
+            })
+            .collect();
+        format!("[{}]", body.join(","))
+    }
+
+    fn meta_json(id: u32, minutes: u16, requires: &str, transfers: &str) -> String {
+        format!(
+            r#"[{{"id":{id},"minutes":{minutes},"requires":[{requires}],"transfers_from":[{transfers}]}}]"#
+        )
+    }
+
+    fn goal_json(id: &str, skills: &[u32]) -> String {
+        let required: Vec<String> = skills
+            .iter()
+            .map(|skill| format!(r#"{{"skill_id":{skill},"level":"working"}}"#))
+            .collect();
+        format!(
+            r#"[{{"id":"{id}","name":"Goal","required":[{}]}}]"#,
+            required.join(",")
+        )
+    }
+
+    fn assert_no_path(err: &CatalogError) {
+        let message = err.to_string();
+        assert!(!message.contains('/'), "{message}");
+        assert!(!message.contains(".json"), "{message}");
+        assert!(!message.is_empty(), "{message}");
+    }
+
+    #[test]
+    fn embedded_catalog_validates() {
+        let catalog = Catalog::from_embedded().expect("embedded catalog should validate");
+        assert_eq!(catalog.skill_count(), 111);
+        assert_eq!(catalog.goals().len(), 4);
+        assert_eq!(catalog.goals()[0].id, "rust-backend");
+        assert_eq!(
+            catalog.goals()[0].name,
+            "TypeScript developer to Rust backend"
+        );
+
+        let javascript = catalog.meta(SkillId(7)).expect("javascript");
+        assert_eq!(javascript.minutes, DEFAULT_MINUTES);
+        assert!(javascript.requires.is_empty());
+        assert!(javascript.transfers_from.is_empty());
+
+        let mut full = 0;
+        let mut partial = 0;
+        for meta in catalog.metas.values() {
+            assert!(
+                (MIN_MINUTES..=MAX_MINUTES).contains(&meta.minutes),
+                "skill {} minutes",
+                meta.id
+            );
+            for transfer in &meta.transfers_from {
+                assert!(!transfer.why.is_empty());
+                match transfer.strength {
+                    Strength::Full => full += 1,
+                    Strength::Partial => partial += 1,
+                }
+            }
+        }
+        assert!(full >= 1, "a Full transfer is part of the curated data");
+        assert!(
+            partial >= 1,
+            "a Partial transfer is part of the curated data"
+        );
+
+        let async_rust = catalog.meta(SkillId(2006)).expect("async");
+        assert!(async_rust
+            .transfers_from
+            .iter()
+            .any(|transfer| transfer.strength == Strength::Full));
+        assert!(async_rust
+            .requires
+            .iter()
+            .any(|prereq| prereq.kind == PrereqKind::Hard));
+        assert!(async_rust
+            .requires
+            .iter()
+            .any(|prereq| prereq.kind == PrereqKind::Soft));
+    }
+
+    #[test]
+    fn minutes_outside_the_range_fail_without_a_path() {
+        let err = Catalog::from_strs(
+            &skill_json(&[(1, "A", None)]),
+            &meta_json(1, 9, "", ""),
+            &goal_json("g", &[1]),
+        )
+        .unwrap_err();
+        assert_no_path(&err);
+        assert_eq!(
+            err,
+            CatalogError::MinutesOutOfRange {
+                skill: SkillId(1),
+                minutes: 9,
+                min: MIN_MINUTES,
+                max: MAX_MINUTES,
+            }
+        );
+
+        let high = Catalog::from_strs(
+            &skill_json(&[(1, "A", None)]),
+            &meta_json(1, 241, "", ""),
+            &goal_json("g", &[1]),
+        )
+        .unwrap_err();
+        assert_no_path(&high);
+        assert!(matches!(
+            high,
+            CatalogError::MinutesOutOfRange { minutes: 241, .. }
+        ));
+    }
+
+    #[test]
+    fn hard_cycle_fails_without_a_path_and_a_soft_cycle_does_not() {
+        let skills = skill_json(&[(1, "A", None), (2, "B", Some(1))]);
+        let hard = r#"[
+            {"id":1,"minutes":30,"requires":[{"id":2,"kind":"hard"}],"transfers_from":[]},
+            {"id":2,"minutes":30,"requires":[{"id":1,"kind":"hard"}],"transfers_from":[]}
+        ]"#;
+        let err = Catalog::from_strs(&skills, hard, &goal_json("g", &[1])).unwrap_err();
+        assert_no_path(&err);
+        assert!(matches!(err, CatalogError::HardCycle(_)));
+
+        let soft = r#"[
+            {"id":1,"minutes":30,"requires":[{"id":2,"kind":"soft"}],"transfers_from":[]},
+            {"id":2,"minutes":30,"requires":[{"id":1,"kind":"soft"}],"transfers_from":[]}
+        ]"#;
+        assert!(Catalog::from_strs(&skills, soft, &goal_json("g", &[1])).is_ok());
+    }
+
+    #[test]
+    fn unknown_ids_and_missing_curation_fail_cleanly() {
+        let skills = skill_json(&[(1, "A", None), (2, "B", None)]);
+        let meta = meta_json(1, 30, "", "");
+
+        let unknown_goal = Catalog::from_strs(&skills, &meta, &goal_json("g", &[9])).unwrap_err();
+        assert_no_path(&unknown_goal);
+        assert_eq!(
+            unknown_goal,
+            CatalogError::UnknownGoalSkill {
+                goal: "g".to_string(),
+                skill: SkillId(9),
+            }
+        );
+
+        let unknown_meta =
+            Catalog::from_strs(&skills, &meta_json(9, 30, "", ""), &goal_json("g", &[1]))
+                .unwrap_err();
+        assert_no_path(&unknown_meta);
+        assert_eq!(unknown_meta, CatalogError::UnknownMetaSkill(SkillId(9)));
+
+        let uncurated = Catalog::from_strs(&skills, &meta, &goal_json("g", &[2])).unwrap_err();
+        assert_no_path(&uncurated);
+        assert_eq!(uncurated, CatalogError::Uncurated(SkillId(2)));
+
+        let missing_prereq =
+            r#"[{"id":2,"minutes":30,"requires":[{"id":1,"kind":"hard"}],"transfers_from":[]}]"#;
+        let err = Catalog::from_strs(&skills, missing_prereq, &goal_json("g", &[2])).unwrap_err();
+        assert_eq!(err, CatalogError::Uncurated(SkillId(1)));
+    }
+
+    #[test]
+    fn uncurated_skills_receive_defaults() {
+        let skills = skill_json(&[(1, "A", None), (2, "B", Some(1))]);
+        let catalog = Catalog::from_strs(&skills, &meta_json(1, 45, "", ""), &goal_json("g", &[1]))
+            .expect("skill 2 is not reachable");
+        let defaults = catalog.meta(SkillId(2)).expect("default meta");
+        assert_eq!(defaults.minutes, DEFAULT_MINUTES);
+        assert!(defaults.requires.is_empty());
+        assert!(defaults.transfers_from.is_empty());
+        assert_eq!(catalog.parent(SkillId(2)), Some(SkillId(1)));
+    }
+
+    #[test]
+    fn a_parent_cycle_is_rejected() {
+        let skills = skill_json(&[(1, "A", Some(2)), (2, "B", Some(1))]);
+        let err = Catalog::from_strs(&skills, "[]", "[]").unwrap_err();
+        assert_no_path(&err);
+        assert!(matches!(err, CatalogError::ParentCycle(_)));
+    }
+
+    #[test]
+    fn broken_json_does_not_name_a_file() {
+        let err = Catalog::from_strs("{", "[]", "[]").unwrap_err();
+        assert_no_path(&err);
+        assert!(matches!(err, CatalogError::SkillsJson(_)));
+    }
+
+    #[test]
+    fn a_transfer_needs_a_known_source_and_a_reason() {
+        let skills = skill_json(&[(1, "A", None), (2, "B", None)]);
+        let empty_why = r#"[{"id":1,"minutes":30,"requires":[],"transfers_from":[{"from":2,"strength":"partial","why":"  "}]}]"#;
+        let err = Catalog::from_strs(&skills, empty_why, &goal_json("g", &[1])).unwrap_err();
+        assert_eq!(
+            err,
+            CatalogError::EmptyTransferReason {
+                skill: SkillId(1),
+                from: SkillId(2),
+            }
+        );
+
+        let missing = r#"[{"id":1,"minutes":30,"requires":[],"transfers_from":[{"from":9,"strength":"full","why":"because"}]}]"#;
+        let err = Catalog::from_strs(&skills, missing, &goal_json("g", &[1])).unwrap_err();
+        assert_eq!(
+            err,
+            CatalogError::UnknownTransfer {
+                skill: SkillId(1),
+                from: SkillId(9),
+            }
+        );
+    }
+
+    #[test]
+    fn bounds_of_ten_and_two_hundred_forty_minutes_are_accepted() {
+        for minutes in [MIN_MINUTES, MAX_MINUTES] {
+            let catalog = Catalog::from_strs(
+                &skill_json(&[(1, "A", None)]),
+                &meta_json(1, minutes, "", ""),
+                &goal_json("g", &[1]),
+            )
+            .expect("boundary minutes");
+            assert_eq!(catalog.meta(SkillId(1)).unwrap().minutes, minutes);
+        }
+    }
+}

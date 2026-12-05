@@ -111,6 +111,19 @@ The first command should list the commits for that decision. The second should s
 - **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`, `597ff38`, `4d7c877`, `a126cf9`, `7731f6a`, `55a989d`, `3794a51`, `7d585b1`, `b2e3692`, `93012db`, `48afe24`, `8ff7e25`, `39bcadd`, `89b6850`, `1cb02a1`, `b4ea8e5`, `27887b4`, `6420f62`, `08d8e0e`, `f15a260`, `66f2aef`, `4991661`, `bdda7d1`, `bab7630`, `e00a3be`, `983e726`
 - **Looking back:** The first backfill dry run found an account hash and an SSH signing key that no rule covered; 27887b4 and 6420f62 added rules.
 
+---
+
+### D6. Deterministic domain core
+
+- **When:** day 2
+- **Area:** domain
+- **Context:** The starter graph has no Rust skills, and its ids are numbers. The design sketched a string id and a curated sidecar the LLM does not invent.
+- **Choice:** Add the Rust track in a free id range and keep the original 100 entries byte-for-byte. `SkillId` is a `u32` newtype. Curated prerequisites and Full/Partial transfers live in `skill_meta.json`; everything else gets defaults. Plans are append-only revisions with one semantic diff.
+- **Why:** The demo is a TypeScript developer aiming at a Rust backend. Numeric ids match the file. The same inputs always yield the same gap, order, durations and diff, with or without the LLM.
+- **Agent's role:** The agent wrote the skills, the catalog checks, and the pure functions. The developer reviews the curated graph.
+- **Commits:** `3d48ae4`, `9b3354f`, `875e4fa`, `5a1e04f`, `9ab2f3f`, `4cd3c0b`, `89167eb`, `474eee4`, `afb4822`, `ead2920`, `8b35d81`
+- **Looking back:** Too early to assess. The UI does not use the core yet.
+
 ## Anything else
 
 Optional: known limitations, shortcuts you took because of the five-day window, or what you'd build next.

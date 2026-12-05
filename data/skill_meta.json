@@ -1,0 +1,134 @@
+[
+  {
+    "id": 2000,
+    "minutes": 30,
+    "requires": [],
+    "transfers_from": []
+  },
+  {
+    "id": 2001,
+    "minutes": 120,
+    "requires": [],
+    "transfers_from": []
+  },
+  {
+    "id": 2002,
+    "minutes": 90,
+    "requires": [
+      {"id": 2001, "kind": "hard"}
+    ],
+    "transfers_from": []
+  },
+  {
+    "id": 2003,
+    "minutes": 90,
+    "requires": [
+      {"id": 2002, "kind": "hard"}
+    ],
+    "transfers_from": []
+  },
+  {
+    "id": 2004,
+    "minutes": 60,
+    "requires": [
+      {"id": 2001, "kind": "hard"},
+      {"id": 2002, "kind": "soft"}
+    ],
+    "transfers_from": [
+      {
+        "from": 26,
+        "strength": "partial",
+        "why": "Interfaces and generics map onto traits only in part; coherence and impl blocks are new."
+      }
+    ]
+  },
+  {
+    "id": 2005,
+    "minutes": 60,
+    "requires": [
+      {"id": 2001, "kind": "hard"},
+      {"id": 2004, "kind": "soft"}
+    ],
+    "transfers_from": [
+      {
+        "from": 26,
+        "strength": "partial",
+        "why": "Failure paths are familiar, and Result with the question mark operator is the new part."
+      }
+    ]
+  },
+  {
+    "id": 2006,
+    "minutes": 80,
+    "requires": [
+      {"id": 2002, "kind": "hard"},
+      {"id": 2005, "kind": "soft"}
+    ],
+    "transfers_from": [
+      {
+        "from": 26,
+        "strength": "full",
+        "why": "async and await are the same control flow you already write; the review covers futures and the runtime."
+      }
+    ]
+  },
+  {
+    "id": 2007,
+    "minutes": 80,
+    "requires": [
+      {"id": 2006, "kind": "hard"}
+    ],
+    "transfers_from": [
+      {
+        "from": 33,
+        "strength": "partial",
+        "why": "An event-loop runtime is familiar; tasks, Send, and the explicit runtime are not."
+      }
+    ]
+  },
+  {
+    "id": 2008,
+    "minutes": 100,
+    "requires": [
+      {"id": 2007, "kind": "hard"},
+      {"id": 2009, "kind": "hard"},
+      {"id": 2005, "kind": "soft"}
+    ],
+    "transfers_from": [
+      {
+        "from": 49,
+        "strength": "partial",
+        "why": "Routes and handlers carry over; extractors and typed state do not."
+      }
+    ]
+  },
+  {
+    "id": 2009,
+    "minutes": 60,
+    "requires": [
+      {"id": 2001, "kind": "hard"},
+      {"id": 2004, "kind": "soft"}
+    ],
+    "transfers_from": [
+      {
+        "from": 256,
+        "strength": "partial",
+        "why": "JSON shapes carry over; derive macros and borrowed data do not."
+      }
+    ]
+  },
+  {
+    "id": 2010,
+    "minutes": 40,
+    "requires": [
+      {"id": 2001, "kind": "soft"}
+    ],
+    "transfers_from": [
+      {
+        "from": 452,
+        "strength": "partial",
+        "why": "Writing cases and assertions carries over; the cargo test layout does not."
+      }
+    ]
+  }
+]
