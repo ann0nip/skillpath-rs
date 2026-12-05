@@ -487,6 +487,8 @@ rows = [
     {"case": "sig_json", "content": json.dumps({"stdout": block("\n") + "\nmiddle text\n" + block("\n")})},
     {"case": "checksum", "sha256": sum_hex, "content": sum_hex + "  gitleaks_8.30.1_linux_x64.tar.gz"},
     {"case": "prose", "content": "Use an ssh-ed25519 key or an ssh-rsa key."},
+    # A word that ends in sk- is not a key type, even before an AAAA run.
+    {"case": "word_prefix", "content": "the task-runner AAAAbbbbcccc flag"},
 ]
 # Labels, not key types, name the cases: the email rule would rewrite the
 # sk-ssh type in a case name.
@@ -494,6 +496,10 @@ for n, (label, kind, head) in enumerate(heads):
     pub = kind + " AAAA" + head + "Qm" + str(n) + "Xv7Lr2Kp9Tz4Wn6Hb8Jd"
     rows.append({"case": "ssh_raw_" + label, "content": "pub " + pub + " laptop"})
     rows.append({"case": "ssh_json_" + label, "content": json.dumps({"stdout": "pub " + pub})})
+# A key on the line after another, inside JSON text: the decoded string holds
+# a backslash and an n right before the key type.
+nl_pub = "ssh-rsa" + " AAAA" + "B3NzaC1yc2E" + "Qm9Xv7Lr2Kp9Tz4Wn6Hb8Jd"
+rows.append({"case": "ssh_after_newline", "content": json.dumps({"stdout": "keys:\n" + nl_pub})})
 with open(path, "w", encoding="utf-8", newline="\n") as handle:
     for row in rows:
         handle.write(json.dumps(row, separators=(",", ":")) + "\n")
@@ -525,6 +531,8 @@ expected = {
     "sig_json": {"content": '{"stdout": "<id>\\nmiddle text\\n<id>"}'},
     "checksum": {"sha256": sum_hex, "content": sum_hex + "  gitleaks_8.30.1_linux_x64.tar.gz"},
     "prose": {"content": "Use an ssh-ed25519 key or an ssh-rsa key."},
+    "word_prefix": {"content": "the task-runner AAAAbbbbcccc flag"},
+    "ssh_after_newline": {"content": '{"stdout": "keys:\\n<id>"}'},
 }
 for label in ("ed25519", "rsa", "ecdsa", "sk", "cert", "dss", "skecdsa"):
     expected["ssh_raw_" + label] = {"content": "pub <id> laptop"}
@@ -863,6 +871,10 @@ while [[ "$i" -lt "${#pub_types[@]}" ]]; do
   i=$((i + 1))
 done
 expect_redaction_clean "prose that names a key type" "Use an ssh-ed25519 key or an ssh-rsa key."
+expect_redaction_clean "a word that ends in sk-" "the task-runner AAAAbbbbcccc flag"
+# A key right after an escaped newline in JSON text: the character before the
+# type is the n of the escape, so a boundary on letters alone misses it.
+expect_redaction_hit "a key after an escaped newline" "{${content_key}:${dq}keys:${bs}n${pub_types[1]} AAAA${pub_heads[1]}Qm9Xv7Lr2Kp9Tz4Wn6Hb8Jd${dq}}"
 
 sig_begin="${sig_dash}BEGIN SSH ${sig_word}${sig_dash}"
 sig_end="${sig_dash}END SSH ${sig_word}${sig_dash}"

@@ -53,8 +53,10 @@ login_id_esc_pattern="\\\\\"${login_word}\\\\\"${sp}:${sp}\\\\\"[^\\\\\"]*\\\\\"
 account_pattern="\"${account_word}\"${sp}:${sp}(\"[^\"<]|-?[0-9]|[{[])"
 account_esc_pattern="(\\\\)+\"${account_word}(\\\\)+\"${sp}:${sp}((\\\\)+\"[^\"<\\\\]|-?[0-9]|[{[])"
 # Any ssh-, ecdsa- or sk- key or certificate type followed by its base64 body,
-# which starts with AAAA. Matched by that shape, not by a list of types.
-ssh_key_pattern='(ssh|ecdsa|sk)-[A-Za-z0-9.@-]+[[:space:]]+AAAA[A-Za-z0-9+/]{8,}'
+# which starts with AAAA. Matched by that shape, not by a list of types. The
+# type starts a word (task-runner is kept) or follows an escaped newline,
+# return or tab, as in a list of keys inside JSON text.
+ssh_key_pattern='(^|[^A-Za-z0-9]|\\[nrt])(ssh|ecdsa|sk)-[A-Za-z0-9.@-]+[[:space:]]+AAAA[A-Za-z0-9+/]{8,}'
 # Either marker of an SSH signature block. The export replaces a whole block,
 # so a marker left behind means a block it could not match, such as a cut one.
 ssh_sig_pattern="-----(BEGIN|END) SSH ${sig_word}-----"

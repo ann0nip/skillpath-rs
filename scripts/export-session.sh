@@ -210,9 +210,11 @@ account_text_re = re.compile(
 # An SSH public key or certificate: any ssh-, ecdsa- or sk- type, then a base64
 # body, which always starts with AAAA. Matched by that shape, not by a list of
 # types, so ssh-dss, certificates and sk-ecdsa keys are covered too. Prose
-# such as "an ssh-rsa key" is kept.
+# such as "an ssh-rsa key" is kept. The type must start a word, so a word
+# such as task-runner is kept, but it may follow an escaped newline, return or
+# tab, as in a list of keys inside JSON text.
 ssh_key_re = re.compile(
-    r"(?:ssh|ecdsa|sk)-[A-Za-z0-9.@-]+\s+AAAA[A-Za-z0-9+/]{8,}={0,3}"
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:ssh|ecdsa|sk)-[A-Za-z0-9.@-]+\s+AAAA[A-Za-z0-9+/]{8,}={0,3}"
 )
 # A whole SSH signature block. In a decoded string its line breaks are real
 # newlines, or a backslash and n when the block sat in JSON text; .*? with
