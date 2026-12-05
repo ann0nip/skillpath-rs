@@ -43,7 +43,45 @@ pub struct Step {
     pub reason: String,
     pub minutes: u16,
     pub blocks: Vec<Block>,
-    pub done: bool,
+    /// Leading blocks that are finished. The next block to study is `done_blocks + 1`.
+    pub done_blocks: u16,
+}
+
+impl Step {
+    /// True when every block is finished.
+    pub fn is_done(&self) -> bool {
+        match u16::try_from(self.blocks.len()) {
+            Ok(parts) => self.done_blocks >= parts,
+            Err(_) => false,
+        }
+    }
+
+    fn unfinished_minutes(&self) -> u32 {
+        self.blocks
+            .iter()
+            .skip(usize::from(self.done_blocks))
+            .map(|block| u32::from(block.minutes))
+            .sum()
+    }
+}
+
+/// The next block to study. Skip steps are never returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NextBlock<'a> {
+    pub step: &'a Step,
+    pub block: &'a Block,
+}
+
+pub fn next_block(plan: &Plan) -> Option<NextBlock<'_>> {
+    for step in &plan.steps {
+        if step.action == Action::Skip || step.is_done() {
+            continue;
+        }
+        if let Some(block) = step.blocks.get(usize::from(step.done_blocks)) {
+            return Some(NextBlock { step, block });
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,7 +197,7 @@ pub fn plan(
             reason: choice.reason,
             minutes,
             blocks: blocks(minutes, block_minutes),
-            done: false,
+            done_blocks: 0,
         });
     }
     finalize(steps, anchor, &profile.availability)
@@ -172,11 +210,7 @@ pub(crate) fn finalize(
 ) -> Result<Plan, PlanError> {
     validate_availability(availability)?;
     let total_minutes = steps.iter().map(|step| u32::from(step.minutes)).sum();
-    let remaining_minutes = steps
-        .iter()
-        .filter(|step| !step.done)
-        .map(|step| u32::from(step.minutes))
-        .sum();
+    let remaining_minutes = steps.iter().map(Step::unfinished_minutes).sum();
     let eta = finish_on(anchor, remaining_minutes, availability)?;
     Ok(Plan {
         steps,
@@ -690,6 +724,34 @@ mod tests {
         assert_blocks_fit(&plan, 20);
         let sum: u32 = plan.steps.iter().map(|step| u32::from(step.minutes)).sum();
         assert_eq!(plan.total_minutes, sum);
+    }
+
+    #[test]
+    fn next_block_skips_skip_steps() {
+        let (_, plan) = planned(
+            r#"[
+                {"id":1,"name":"Known","parent_id":null},
+                {"id":2,"name":"New","parent_id":null}
+            ]"#,
+            r#"[
+                {"id":1,"minutes":40,"requires":[],"transfers_from":[]},
+                {"id":2,"minutes":40,"requires":[{"id":1,"kind":"hard"}],"transfers_from":[]}
+            ]"#,
+            r#"[{"id":"g","name":"G","required":[
+                {"skill_id":1,"level":"working"},
+                {"skill_id":2,"level":"working"}
+            ]}]"#,
+            "g",
+            &profile(&[(1, Level::Working)], 60, 5),
+            20,
+            date(2026, 12, 7),
+        );
+        assert_eq!(plan.steps[0].skill_id, SkillId(1));
+        assert_eq!(plan.steps[0].action, Action::Skip);
+        let next = next_block(&plan).expect("a block remains");
+        assert_ne!(next.step.action, Action::Skip);
+        assert_eq!(next.step.skill_id, SkillId(2));
+        assert_eq!(next.block.part, 1);
     }
 
     #[test]

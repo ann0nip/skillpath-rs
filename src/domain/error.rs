@@ -106,6 +106,9 @@ pub enum PlanError {
     #[error("skill {0} is already done")]
     AlreadyDone(SkillId),
 
+    #[error("block {part} of skill {skill} is not the next block")]
+    StaleBlock { skill: SkillId, part: u16 },
+
     #[error("revision {id} does not follow {parent}")]
     NotAppended { id: RevisionId, parent: RevisionId },
 

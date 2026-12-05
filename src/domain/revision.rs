@@ -161,6 +161,41 @@ pub fn initial_revision(
     })
 }
 
+/// Marks block `part` done. `part` is 1-based and must be the next unfinished block.
+///
+/// A repeated click is rejected: the part has to be `done_blocks + 1`.
+pub fn complete_block(
+    current: &PlanRevision,
+    skill_id: SkillId,
+    part: u16,
+    profile: &Profile,
+    clock: &dyn Clock,
+) -> Result<PlanRevision, PlanError> {
+    let mut steps = current.plan.steps.clone();
+    let Some(step) = steps.iter_mut().find(|step| step.skill_id == skill_id) else {
+        return Err(PlanError::StepNotInPlan(skill_id));
+    };
+    if step.is_done() {
+        return Err(PlanError::AlreadyDone(skill_id));
+    }
+    if part != step.done_blocks.saturating_add(1) {
+        return Err(PlanError::StaleBlock {
+            skill: skill_id,
+            part,
+        });
+    }
+    if !step.blocks.iter().any(|block| block.part == part) {
+        return Err(PlanError::StaleBlock {
+            skill: skill_id,
+            part,
+        });
+    }
+    step.done_blocks = part;
+    let anchor = schedule_from(current.plan.anchor, clock);
+    let plan = finalize(steps, anchor, &profile.availability)?;
+    Ok(child(current, RevisionSource::UserEdit, plan, clock))
+}
+
 /// Marks one step done. The step stays in the plan, and the ETA uses what is left.
 pub fn complete_step(
     current: &PlanRevision,
@@ -172,10 +207,10 @@ pub fn complete_step(
     let Some(step) = steps.iter_mut().find(|step| step.skill_id == skill_id) else {
         return Err(PlanError::StepNotInPlan(skill_id));
     };
-    if step.done {
+    if step.is_done() {
         return Err(PlanError::AlreadyDone(skill_id));
     }
-    step.done = true;
+    step.done_blocks = u16::try_from(step.blocks.len()).unwrap_or(u16::MAX);
     let anchor = schedule_from(current.plan.anchor, clock);
     let plan = finalize(steps, anchor, &profile.availability)?;
     Ok(child(current, RevisionSource::UserEdit, plan, clock))
@@ -206,9 +241,9 @@ pub fn replan_missed_day(
     Ok(child(current, RevisionSource::Replan, plan, clock))
 }
 
-/// Rebuilds the path for a new goal. Done steps stay done, with the action
-/// they had when they were completed, and a skill that drops out of the goal
-/// is still listed.
+/// Rebuilds the path for a new goal. A step with any finished blocks keeps
+/// those blocks and that progress, including a skill the new goal no longer
+/// asks for. A finished step keeps the action it had when it was completed.
 pub fn replan_goal(
     current: &PlanRevision,
     profile: &Profile,
@@ -217,17 +252,18 @@ pub fn replan_goal(
     block_minutes: NonZeroU16,
     clock: &dyn Clock,
 ) -> Result<PlanRevision, PlanError> {
-    let done: BTreeMap<SkillId, _> = current
+    // Any block already studied stays, including a step the new goal dropped.
+    let progressed: BTreeMap<SkillId, _> = current
         .plan
         .steps
         .iter()
-        .filter(|step| step.done)
+        .filter(|step| step.done_blocks > 0)
         .map(|step| (step.skill_id, step.clone()))
         .collect();
-    let done_ids: BTreeSet<SkillId> = done.keys().copied().collect();
+    let progressed_ids: BTreeSet<SkillId> = progressed.keys().copied().collect();
     let desired = force_skills(
         skills_to_plan(profile, goal, catalog)?,
-        &done_ids,
+        &progressed_ids,
         profile,
         goal,
         catalog,
@@ -235,7 +271,7 @@ pub fn replan_goal(
     let anchor = schedule_from(current.plan.anchor, clock);
     let mut planned = plan(&desired, profile, catalog, block_minutes, anchor)?;
     for step in &mut planned.steps {
-        if let Some(previous) = done.get(&step.skill_id) {
+        if let Some(previous) = progressed.get(&step.skill_id) {
             *step = previous.clone();
         }
     }
@@ -383,7 +419,7 @@ mod tests {
             .iter()
             .find(|step| step.skill_id == SkillId(1))
             .expect("ownership");
-        assert!(ownership.done);
+        assert!(ownership.is_done());
         assert_eq!(ownership.action, Action::Learn);
 
         let missed = replan_missed_day(&done, &profile, &clock).expect("missed");
@@ -393,7 +429,7 @@ mod tests {
             .iter()
             .find(|step| step.skill_id == SkillId(1))
             .expect("ownership");
-        assert!(after_miss.done);
+        assert!(after_miss.is_done());
         assert_eq!(after_miss.action, Action::Learn);
         assert_eq!(after_miss.minutes, ownership.minutes);
         assert!(missed.plan.eta > done.plan.eta);
@@ -408,7 +444,7 @@ mod tests {
             .filter(|step| step.skill_id == SkillId(1))
             .collect();
         assert_eq!(kept.len(), 1);
-        assert!(kept[0].done);
+        assert!(kept[0].is_done());
         assert_eq!(kept[0].action, Action::Learn);
         assert!(changed
             .plan
@@ -426,7 +462,7 @@ mod tests {
             .plan
             .steps
             .iter()
-            .all(|step| step.skill_id != SkillId(1) || step.done));
+            .all(|step| step.skill_id != SkillId(1) || step.is_done()));
     }
 
     #[test]
@@ -471,12 +507,12 @@ mod tests {
             .plan
             .steps
             .iter()
-            .any(|step| step.skill_id == SkillId(1) && step.done));
+            .any(|step| step.skill_id == SkillId(1) && step.is_done()));
         assert!(changed
             .plan
             .steps
             .iter()
-            .any(|step| step.skill_id == SkillId(4) && !step.done));
+            .any(|step| step.skill_id == SkillId(4) && !step.is_done()));
     }
 
     #[test]
@@ -544,7 +580,7 @@ mod tests {
             .plan
             .steps
             .iter()
-            .any(|step| step.skill_id == SkillId(1) && step.done));
+            .any(|step| step.skill_id == SkillId(1) && step.is_done()));
     }
 
     #[test]
@@ -613,6 +649,120 @@ mod tests {
         let diff_json = serde_json::to_string(&delta).expect("serialize diff");
         let diff_back: PlanDiff = serde_json::from_str(&diff_json).expect("deserialize diff");
         assert_eq!(diff_back, delta);
+    }
+
+    fn long_lesson(clock: &dyn Clock) -> (Catalog, Profile, PlanRevision) {
+        let catalog = Catalog::from_strs(
+            r#"[{"id":1,"name":"Long","parent_id":null},{"id":2,"name":"Other","parent_id":null}]"#,
+            r#"[
+                {"id":1,"minutes":50,"requires":[],"transfers_from":[]},
+                {"id":2,"minutes":40,"requires":[],"transfers_from":[]}
+            ]"#,
+            r#"[
+                {"id":"long","name":"Long","required":[{"skill_id":1,"level":"working"}]},
+                {"id":"other","name":"Other","required":[{"skill_id":2,"level":"working"}]}
+            ]"#,
+        )
+        .expect("catalog");
+        let profile = Profile {
+            skills: Vec::new(),
+            availability: Availability {
+                minutes_per_day: 60,
+                days_per_week: 5,
+            },
+        };
+        let goal = catalog.goal("long").expect("long").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let revision = initial_revision(&profile, &goal, &catalog, block, clock).expect("plan");
+        (catalog, profile, revision)
+    }
+
+    #[test]
+    fn complete_block_reduces_remaining_minutes() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = long_lesson(&clock);
+        assert_eq!(revision.plan.remaining_minutes, 50);
+        assert_eq!(
+            revision.plan.steps[0]
+                .blocks
+                .iter()
+                .map(|block| block.minutes)
+                .collect::<Vec<_>>(),
+            vec![20, 20, 10]
+        );
+
+        let once = complete_block(&revision, SkillId(1), 1, &profile, &clock).expect("part 1");
+        assert_eq!(once.plan.steps[0].done_blocks, 1);
+        assert!(!once.plan.steps[0].is_done());
+        assert_eq!(once.plan.remaining_minutes, 30);
+        assert_eq!(once.plan.total_minutes, 50);
+
+        let twice = complete_block(&once, SkillId(1), 2, &profile, &clock).expect("part 2");
+        assert_eq!(twice.plan.remaining_minutes, 10);
+        let finished = complete_block(&twice, SkillId(1), 3, &profile, &clock).expect("part 3");
+        assert!(finished.plan.steps[0].is_done());
+        assert_eq!(finished.plan.remaining_minutes, 0);
+    }
+
+    #[test]
+    fn completing_a_stale_block_fails() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = long_lesson(&clock);
+        let err = complete_block(&revision, SkillId(1), 2, &profile, &clock).expect_err("ahead");
+        assert_eq!(
+            err,
+            PlanError::StaleBlock {
+                skill: SkillId(1),
+                part: 2,
+            }
+        );
+        assert_eq!(revision.plan.remaining_minutes, 50);
+
+        let once = complete_block(&revision, SkillId(1), 1, &profile, &clock).expect("part 1");
+        let err = complete_block(&once, SkillId(1), 1, &profile, &clock).expect_err("repeat");
+        assert_eq!(
+            err,
+            PlanError::StaleBlock {
+                skill: SkillId(1),
+                part: 1,
+            }
+        );
+        assert_eq!(once.plan.steps[0].done_blocks, 1);
+        assert_eq!(once.plan.remaining_minutes, 30);
+    }
+
+    #[test]
+    fn a_replan_keeps_completed_blocks() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (catalog, profile, revision) = long_lesson(&clock);
+        let once = complete_block(&revision, SkillId(1), 1, &profile, &clock).expect("part 1");
+        let kept_blocks = once.plan.steps[0].blocks.clone();
+        assert_eq!(once.plan.steps[0].done_blocks, 1);
+
+        let missed = replan_missed_day(&once, &profile, &clock).expect("missed");
+        assert_eq!(missed.plan.steps[0].blocks, kept_blocks);
+        assert_eq!(missed.plan.steps[0].done_blocks, 1);
+
+        // A smaller block length would resplit the lesson. Finished blocks stay.
+        let goal = catalog.goal("other").expect("other").clone();
+        let changed = replan_goal(
+            &once,
+            &profile,
+            &goal,
+            &catalog,
+            NonZeroU16::new(10).expect("block"),
+            &clock,
+        )
+        .expect("goal");
+        let kept = changed
+            .plan
+            .steps
+            .iter()
+            .find(|step| step.skill_id == SkillId(1))
+            .expect("progressed skill stays");
+        assert_eq!(kept.blocks, kept_blocks);
+        assert_eq!(kept.done_blocks, 1);
+        assert_eq!(kept.minutes, 50);
     }
 
     #[test]

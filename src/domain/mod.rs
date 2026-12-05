@@ -14,14 +14,14 @@ pub use diff::{diff, PlanDiff, StepChange};
 pub use error::{CatalogError, PlanError};
 pub use gap::{gap, Gap, GapItem};
 pub use plan::{
-    blocks, duration_minutes, plan, plan_goal, study_days_missed, Block, Plan, Step,
-    DURATION_ROUND_MINUTES, LEARN_FACTOR_DENOMINATOR, LEARN_FACTOR_NUMERATOR,
+    blocks, duration_minutes, next_block, plan, plan_goal, study_days_missed, Block, NextBlock,
+    Plan, Step, DURATION_ROUND_MINUTES, LEARN_FACTOR_DENOMINATOR, LEARN_FACTOR_NUMERATOR,
     PARTIAL_LEARN_FACTOR_DENOMINATOR, PARTIAL_LEARN_FACTOR_NUMERATOR, REVIEW_FACTOR_DENOMINATOR,
     REVIEW_FACTOR_NUMERATOR, SKIP_MINUTES,
 };
 pub use revision::{
-    complete_step, initial_revision, local_date, replan_goal, replan_missed_day, revision_diff,
-    Clock, FixedClock, PlanRevision, RevisionLog, SystemClock,
+    complete_block, complete_step, initial_revision, local_date, replan_goal, replan_missed_day,
+    revision_diff, Clock, FixedClock, PlanRevision, RevisionLog, SystemClock,
 };
 pub use types::{
     Action, Availability, Goal, GoalSkill, Level, Origin, Prereq, PrereqKind, Profile,

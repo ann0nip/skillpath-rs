@@ -190,7 +190,7 @@ mod tests {
                 parts: 1,
                 minutes,
             }],
-            done: false,
+            done_blocks: 0,
         }
     }
 
