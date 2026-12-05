@@ -8,11 +8,9 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 
 **Foundation batch (batch 1):** Complete
 - ✅ Cargo crate skeleton with axum server
-- ✅ Load and validate `skills.json` into typed skill graph
 - ✅ Health endpoint
-- ✅ Unit tests for skill graph
 
-**Domain core:** Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. No pages yet. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
+**Domain core:** `main` loads a `Catalog` from the embedded JSON. Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. No pages yet. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
 
 **Next:** The rules-only UI, then the LLM advisor.
 
@@ -86,7 +84,7 @@ curl http://localhost:3000/health
 
 ```
 .
-├── skills.json          # Skill graph (100 starter skills plus the Rust track)
+├── skills.json          # Skills (100 starter entries plus the Rust track)
 ├── data/
 │   ├── skill_meta.json  # Minutes, hard and soft prerequisites, transfers
 │   └── goals.json       # Goal presets; the demo preset is first
@@ -95,9 +93,7 @@ curl http://localhost:3000/health
 │   ├── lib.rs           # Library root
 │   ├── config.rs        # Environment variables, read once at startup
 │   ├── domain/          # Catalog, gap, plan, revisions, and semantic diff
-│   ├── llm/             # LLM advisor (empty for now)
-│   ├── error.rs         # Error types (thiserror)
-│   └── skill_graph.rs   # Skill graph with validation & tests
+│   └── llm/             # LLM advisor (empty for now)
 ├── docs/                # Challenge docs from starter kit
 ├── .worklog/            # Decision log (judged artifact)
 └── AGENTS.md            # Agent instructions
@@ -110,23 +106,26 @@ The service loads `skills.json`. Each skill has exactly three fields:
 - `name`: Skill name
 - `parent_id`: Optional parent. Hierarchy only, not a prerequisite tree. Prerequisites live in `skill_meta.json` (DESIGN_v2 §6.4).
 
-The first 100 entries are the starter-kit graph, unchanged and in the original order. The starter ids already run past 1000 (the highest is 1628), so the Rust track uses a free range starting at 2000. Those skills are the demo goal "TypeScript developer to Rust backend":
+The first 100 entries are the starter-kit graph, unchanged and in the original order. The starter ids already run past 1000 (the highest is 1628), so the Rust track uses a free range starting at 2000. Skills 2000–2010 are the demo goal "TypeScript developer to Rust backend". Skills 2011–2013 only group that track, so skills that share a parent are siblings. They are not prerequisites and they are not goal targets.
 
 | Id | Name | Parent |
 |---|---|---|
 | 2000 | Rust | — |
-| 2001 | Ownership | Rust |
-| 2002 | Borrowing | Rust |
-| 2003 | Lifetimes | Rust |
-| 2004 | Traits | Rust |
-| 2005 | Error handling | Rust |
-| 2006 | Async/await in Rust | Rust |
-| 2007 | Tokio | Rust |
-| 2008 | Axum | Rust |
-| 2009 | Serde | Rust |
-| 2010 | Cargo and testing | Rust |
+| 2001 | Ownership | Language core |
+| 2002 | Borrowing | Language core |
+| 2003 | Lifetimes | Language core |
+| 2004 | Traits | Language core |
+| 2005 | Error handling | Language core |
+| 2006 | Async/await in Rust | Async |
+| 2007 | Tokio | Async |
+| 2008 | Axum | Web and tooling |
+| 2009 | Serde | Web and tooling |
+| 2010 | Cargo and testing | Web and tooling |
+| 2011 | Language core | Rust |
+| 2012 | Async | Rust |
+| 2013 | Web and tooling | Rust |
 
-The skill graph validates all parent references at startup. `data/skill_meta.json` and `data/goals.json` are embedded with it. Startup rejects an unknown id, a hard-prerequisite cycle, or a lesson length outside 10–240 minutes, and the error does not name a file path. Skills with no curated row get a 60 minute lesson and no prerequisites or transfers.
+The catalog validates all parent references at startup. `data/skill_meta.json` and `data/goals.json` are embedded with it. Startup rejects an unknown id, a hard-prerequisite cycle, or a lesson length outside 10–240 minutes, and the error does not name a file path. Skills with no curated row get a 60 minute lesson and no prerequisites or transfers.
 
 Goal presets, demo first:
 

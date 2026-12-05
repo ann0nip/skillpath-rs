@@ -1,18 +1,18 @@
 //! Failures from catalog validation and planning. Messages never include a path.
 
-use super::types::{RevisionId, SkillId};
+use super::types::{GoalId, RevisionId, SkillId};
 use thiserror::Error;
 
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Error)]
 pub enum CatalogError {
     #[error("skills data is not valid JSON: {0}")]
-    SkillsJson(String),
+    SkillsJson(#[source] serde_json::Error),
 
     #[error("skill metadata is not valid JSON: {0}")]
-    MetaJson(String),
+    MetaJson(#[source] serde_json::Error),
 
     #[error("goals data is not valid JSON: {0}")]
-    GoalsJson(String),
+    GoalsJson(#[source] serde_json::Error),
 
     #[error("duplicate skill {0}")]
     DuplicateSkill(SkillId),
@@ -65,23 +65,32 @@ pub enum CatalogError {
     EmptyGoalId,
 
     #[error("duplicate goal {0}")]
-    DuplicateGoal(String),
+    DuplicateGoal(GoalId),
 
     #[error("goal {0} has an empty name")]
-    EmptyGoalName(String),
+    EmptyGoalName(GoalId),
 
     #[error("goal {0} requires no skills")]
-    EmptyGoal(String),
+    EmptyGoal(GoalId),
 
     #[error("goal {goal} requires unknown skill {skill}")]
-    UnknownGoalSkill { goal: String, skill: SkillId },
+    UnknownGoalSkill { goal: GoalId, skill: SkillId },
 
     #[error("goal {goal} requires skill {skill} more than once")]
-    DuplicateGoalSkill { goal: String, skill: SkillId },
+    DuplicateGoalSkill { goal: GoalId, skill: SkillId },
 
     #[error("skill {0} is reachable from a goal but has no curated metadata")]
     Uncurated(SkillId),
 }
+
+impl PartialEq for CatalogError {
+    fn eq(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+            && self.to_string() == other.to_string()
+    }
+}
+
+impl Eq for CatalogError {}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PlanError {
@@ -97,6 +106,9 @@ pub enum PlanError {
     #[error("the schedule ran out of calendar days")]
     DateOverflow,
 
+    #[error("the plan already starts after today")]
+    PlanStartsAfterToday,
+
     #[error("hard prerequisites cycle through skill {0}")]
     CyclicPrerequisites(SkillId),
 
@@ -106,9 +118,15 @@ pub enum PlanError {
     #[error("skill {0} is already done")]
     AlreadyDone(SkillId),
 
-    #[error("revision {id} does not follow {parent}")]
-    NotAppended { id: RevisionId, parent: RevisionId },
+    #[error("block {part} of skill {skill} is not the next block")]
+    StaleBlock { skill: SkillId, part: u16 },
 
     #[error("revision {0} already exists")]
     DuplicateRevision(RevisionId),
+
+    #[error("revision {0} breaks the parent chain")]
+    BrokenRevisionChain(RevisionId),
+
+    #[error("there is no revision to append to")]
+    EmptyRevisionLog,
 }

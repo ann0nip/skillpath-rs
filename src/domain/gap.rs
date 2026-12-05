@@ -5,8 +5,8 @@ use super::error::PlanError;
 use super::types::{Goal, Level, Profile, SkillId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One skill the learner still has to cover, or a fluent goal skill kept so the
-/// path can show a skip.
+/// One skill the learner still has to cover, or a goal skill already at the
+/// required level, kept so the path can show a zero-minute skip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GapItem {
     pub skill_id: SkillId,
@@ -180,7 +180,7 @@ fn assign_priorities(items: &mut [GapItem], goal: &Goal, catalog: &Catalog) {
 mod tests {
     use super::*;
     use crate::domain::catalog::Catalog;
-    use crate::domain::types::{Availability, Origin, Profile, ProfileSkill};
+    use crate::domain::types::{Availability, GoalId, Origin, Profile, ProfileSkill};
 
     fn catalog() -> Catalog {
         Catalog::from_strs(
@@ -213,7 +213,9 @@ mod tests {
             availability: Availability {
                 minutes_per_day: 60,
                 days_per_week: 5,
+                target_date: None,
             },
+            goal_id: GoalId::new("async"),
         }
     }
 
