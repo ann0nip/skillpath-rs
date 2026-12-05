@@ -438,6 +438,39 @@ mod tests {
     }
 
     #[test]
+    fn every_change_round_trips_through_json() {
+        let delta = PlanDiff {
+            changes: vec![
+                StepChange::Added {
+                    skill_id: SkillId(4),
+                    action: Action::Review,
+                    minutes: 20,
+                },
+                StepChange::Removed {
+                    skill_id: SkillId(2),
+                    action: Action::Learn,
+                    minutes: 40,
+                },
+                StepChange::Moved {
+                    skill_id: SkillId(3),
+                    places: -1,
+                },
+                StepChange::ActionChanged {
+                    skill_id: SkillId(1),
+                    from: Action::Learn,
+                    to: Action::Review,
+                    minutes_delta: -25,
+                },
+            ],
+            total_minutes_delta: -45,
+            eta_delta_days: 2,
+        };
+        let json = serde_json::to_string(&delta).expect("serialize diff");
+        let back: PlanDiff = serde_json::from_str(&json).expect("deserialize diff");
+        assert_eq!(back, delta);
+    }
+
+    #[test]
     fn swapping_past_a_done_step_reports_no_moves() {
         let mut done = step(1, Action::Learn, 40);
         done.done_blocks = 1;
