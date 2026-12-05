@@ -35,10 +35,10 @@ pub fn gap(profile: &Profile, goal: &Goal, catalog: &Catalog) -> Result<Gap, Pla
     Ok(finish(items, goal, catalog))
 }
 
-/// The gap, plus goal skills the learner is already fluent in.
+/// The gap, plus every goal skill the learner already meets.
 ///
-/// Fluent targets are not part of the gap (the level is not below the
-/// requirement). The path still lists them, as a zero-minute skip.
+/// A met target is not part of the gap. The path still lists it, as a
+/// zero-minute skip, whatever the level is.
 pub(crate) fn skills_to_plan(
     profile: &Profile,
     goal: &Goal,
@@ -47,10 +47,11 @@ pub(crate) fn skills_to_plan(
     let mut items = below_required(profile, goal, catalog)?;
     let mut seen: BTreeSet<SkillId> = items.iter().map(|item| item.skill_id).collect();
     for required in &goal.required {
-        if profile.level(required.skill_id) == Level::Fluent && seen.insert(required.skill_id) {
+        let current = profile.level(required.skill_id);
+        if current >= required.level && seen.insert(required.skill_id) {
             items.push(GapItem {
                 skill_id: required.skill_id,
-                current: Level::Fluent,
+                current,
                 required: Some(required.level),
                 goal_priority: usize::MAX,
             });

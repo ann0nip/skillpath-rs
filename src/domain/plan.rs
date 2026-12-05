@@ -280,6 +280,16 @@ fn choose(item: &GapItem, meta: &SkillMeta, catalog: &Catalog, profile: &Profile
         transfer.strength == Strength::Partial && profile.level(transfer.from).is_known()
     });
 
+    if item
+        .required
+        .is_some_and(|required| item.current >= required)
+    {
+        return Choice {
+            action: Action::Skip,
+            partial: false,
+            reason: "Already at the level this goal needs.".to_string(),
+        };
+    }
     if item.current == Level::Fluent {
         return Choice {
             action: Action::Skip,
@@ -678,6 +688,29 @@ mod tests {
         assert_blocks_fit(&plan, 20);
         let sum: u32 = plan.steps.iter().map(|step| u32::from(step.minutes)).sum();
         assert_eq!(plan.total_minutes, sum);
+    }
+
+    #[test]
+    fn a_goal_skill_already_at_the_required_level_is_a_skip() {
+        let catalog = Catalog::from_embedded().expect("catalog");
+        let goal = catalog.goal("rust-web").expect("rust-web");
+        let learner = profile(&[(2009, Level::Working)], 60, 5);
+        let inputs = skills_to_plan(&learner, goal, &catalog).expect("gap");
+        let block = NonZeroU16::new(20).expect("block");
+        let built = plan(&inputs, &learner, &catalog, block, date(2026, 12, 7)).expect("plan");
+        let serde_step = built
+            .steps
+            .iter()
+            .find(|step| step.skill_id == SkillId(2009))
+            .expect("serde");
+        assert_eq!(serde_step.action, Action::Skip);
+        assert_eq!(serde_step.minutes, 0);
+        assert_eq!(serde_step.reason, "Already at the level this goal needs.");
+        let strict = crate::domain::gap::gap(&learner, goal, &catalog).expect("strict gap");
+        assert!(strict
+            .skills
+            .iter()
+            .all(|item| item.skill_id != SkillId(2009)));
     }
 
     #[test]
