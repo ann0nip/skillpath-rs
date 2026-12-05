@@ -1,4 +1,6 @@
+pub mod domain;
 pub mod error;
+pub mod llm;
 pub mod skill_graph;
 
 pub use error::{Result, ServiceError};
