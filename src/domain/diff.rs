@@ -2,7 +2,7 @@
 
 use super::plan::Plan;
 use super::types::{Action, SkillId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One change, in plan terms rather than as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +51,24 @@ pub fn diff(before: &Plan, after: &Plan) -> PlanDiff {
         .map(|(index, step)| (step.skill_id, index))
         .collect();
 
+    let shared_before: Vec<SkillId> = before
+        .steps
+        .iter()
+        .map(|step| step.skill_id)
+        .filter(|id| new_at.contains_key(id))
+        .collect();
+    let shared_after: Vec<SkillId> = after
+        .steps
+        .iter()
+        .map(|step| step.skill_id)
+        .filter(|id| old_at.contains_key(id))
+        .collect();
+    // A shift caused by an insert or by one real move is not itself a move.
+    // Only steps outside one longest common subsequence of the shared order are.
+    let stable: BTreeSet<SkillId> = longest_common_subsequence(&shared_before, &shared_after)
+        .into_iter()
+        .collect();
+
     let mut changes = Vec::new();
     for (index, step) in before.steps.iter().enumerate() {
         let Some(new_index) = new_at.get(&step.skill_id).copied() else {
@@ -72,11 +90,10 @@ pub fn diff(before: &Plan, after: &Plan) -> PlanDiff {
                 minutes_delta: i32::from(new_step.minutes) - i32::from(step.minutes),
             });
         }
-        let places = index_delta(new_index, index);
-        if places != 0 {
+        if !stable.contains(&step.skill_id) {
             changes.push(StepChange::Moved {
                 skill_id: step.skill_id,
-                places,
+                places: index_delta(new_index, index),
             });
         }
     }
@@ -95,6 +112,40 @@ pub fn diff(before: &Plan, after: &Plan) -> PlanDiff {
         total_minutes_delta: i64::from(after.total_minutes) - i64::from(before.total_minutes),
         eta_delta_days: after.eta.signed_duration_since(before.eta).num_days(),
     }
+}
+
+/// One LCS. On a tie, keeping the earlier step in `left` wins, so an inserted
+/// step or a single relocation does not mark the steps that stayed in order.
+fn longest_common_subsequence(left: &[SkillId], right: &[SkillId]) -> Vec<SkillId> {
+    let rows = left.len();
+    let cols = right.len();
+    let mut lengths = vec![vec![0usize; cols + 1]; rows + 1];
+    for i in 1..=rows {
+        for j in 1..=cols {
+            if left[i - 1] == right[j - 1] {
+                lengths[i][j] = lengths[i - 1][j - 1] + 1;
+            } else {
+                lengths[i][j] = lengths[i - 1][j].max(lengths[i][j - 1]);
+            }
+        }
+    }
+
+    let mut matched = Vec::new();
+    let mut i = rows;
+    let mut j = cols;
+    while i > 0 && j > 0 {
+        if left[i - 1] == right[j - 1] && lengths[i][j] == lengths[i - 1][j - 1] + 1 {
+            matched.push(left[i - 1]);
+            i -= 1;
+            j -= 1;
+        } else if lengths[i - 1][j] >= lengths[i][j - 1] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    matched.reverse();
+    matched
 }
 
 fn index_delta(new_index: usize, old_index: usize) -> i32 {
@@ -163,10 +214,6 @@ mod tests {
         assert_eq!(
             delta.changes,
             vec![
-                StepChange::Moved {
-                    skill_id: SkillId(1),
-                    places: 1,
-                },
                 StepChange::Removed {
                     skill_id: SkillId(2),
                     action: Action::Learn,
@@ -210,10 +257,6 @@ mod tests {
                     minutes_delta: -25,
                 },
                 StepChange::Moved {
-                    skill_id: SkillId(1),
-                    places: 1,
-                },
-                StepChange::Moved {
                     skill_id: SkillId(2),
                     places: -1,
                 },
@@ -221,5 +264,77 @@ mod tests {
         );
         assert_eq!(delta.total_minutes_delta, -25);
         assert_eq!(delta.eta_delta_days, -1);
+    }
+
+    fn moved_count(delta: &PlanDiff) -> usize {
+        delta
+            .changes
+            .iter()
+            .filter(|change| matches!(change, StepChange::Moved { .. }))
+            .count()
+    }
+
+    #[test]
+    fn inserting_a_step_does_not_report_the_shift_as_moves() {
+        let before = make_plan(
+            vec![
+                step(1, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(3, Action::Learn, 10),
+                step(4, Action::Learn, 10),
+            ],
+            40,
+            date(2026, 12, 8),
+        );
+        let after = make_plan(
+            vec![
+                step(0, Action::Learn, 10),
+                step(1, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(3, Action::Learn, 10),
+                step(4, Action::Learn, 10),
+            ],
+            50,
+            date(2026, 12, 9),
+        );
+        assert_eq!(moved_count(&diff(&before, &after)), 0);
+    }
+
+    #[test]
+    fn moving_one_step_up_three_places_is_a_single_move() {
+        let before = make_plan(
+            vec![
+                step(1, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(3, Action::Learn, 10),
+                step(4, Action::Learn, 10),
+            ],
+            40,
+            date(2026, 12, 8),
+        );
+        let after = make_plan(
+            vec![
+                step(4, Action::Learn, 10),
+                step(1, Action::Learn, 10),
+                step(2, Action::Learn, 10),
+                step(3, Action::Learn, 10),
+            ],
+            40,
+            date(2026, 12, 8),
+        );
+        let delta = diff(&before, &after);
+        let moves: Vec<_> = delta
+            .changes
+            .iter()
+            .filter(|change| matches!(change, StepChange::Moved { .. }))
+            .collect();
+        assert_eq!(moves.len(), 1);
+        assert_eq!(
+            moves[0],
+            &StepChange::Moved {
+                skill_id: SkillId(4),
+                places: -3,
+            }
+        );
     }
 }
