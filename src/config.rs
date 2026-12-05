@@ -104,7 +104,8 @@ impl Config {
     }
 
     /// Reads values through `lookup`, so tests never touch the process environment.
-    /// An unset or blank value means the default.
+    /// An unset or blank value means the default. Every variable is looked up on every
+    /// call, even when an earlier one is unset: the README test relies on it.
     pub fn from_lookup<F>(lookup: F) -> Result<Self, ConfigError>
     where
         F: Fn(&str) -> Option<String>,
@@ -196,6 +197,7 @@ fn invalid(name: &'static str, value: String, expected: &'static str) -> ConfigE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
     use std::collections::HashMap;
 
     fn config_from(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
@@ -252,6 +254,35 @@ mod tests {
         assert_eq!(config.llm.temperature, 0.5);
         assert_eq!(config.llm.json_mode, JsonMode::None);
         assert_eq!(config.block_minutes.get(), 25);
+    }
+
+    #[test]
+    fn every_variable_read_is_documented() {
+        let read = RefCell::new(Vec::new());
+        config_from_recorded(&read);
+        let read = read.into_inner();
+        assert!(!read.is_empty());
+
+        let readme = include_str!("../README.md");
+        let env_example = include_str!("../.env.example");
+        for name in &read {
+            assert!(
+                readme.contains(&format!("| `{name}` |")),
+                "README.md has no table row for {name}"
+            );
+            assert!(
+                env_example.contains(&format!("{name}=")),
+                ".env.example does not list {name}"
+            );
+        }
+    }
+
+    fn config_from_recorded(read: &RefCell<Vec<String>>) {
+        Config::from_lookup(|name| {
+            read.borrow_mut().push(name.to_owned());
+            None
+        })
+        .unwrap();
     }
 
     #[test]
