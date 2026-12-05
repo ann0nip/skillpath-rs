@@ -144,8 +144,19 @@ pub fn complete_step(
         return Err(PlanError::AlreadyDone(skill_id));
     }
     step.done = true;
-    let plan = finalize(steps, current.plan.anchor, &profile.availability)?;
+    let anchor = schedule_from(current.plan.anchor, clock);
+    let plan = finalize(steps, anchor, &profile.availability)?;
     Ok(child(current, RevisionSource::UserEdit, plan, clock))
+}
+
+/// The first day the schedule may still use: the later of the stored anchor and today.
+fn schedule_from(anchor: NaiveDate, clock: &impl Clock) -> NaiveDate {
+    let today = clock.today();
+    if anchor > today {
+        anchor
+    } else {
+        today
+    }
 }
 
 /// "Can't today": the same steps, scheduled from the next study day.
@@ -157,12 +168,7 @@ pub fn replan_missed_day(
     profile: &Profile,
     clock: &impl Clock,
 ) -> Result<PlanRevision, PlanError> {
-    let today = clock.today();
-    let base = if current.plan.anchor > today {
-        current.plan.anchor
-    } else {
-        today
-    };
+    let base = schedule_from(current.plan.anchor, clock);
     let anchor = next_study_day_after(base, profile.availability.days_per_week)?;
     let plan = finalize(current.plan.steps.clone(), anchor, &profile.availability)?;
     Ok(child(current, RevisionSource::Replan, plan, clock))
@@ -194,13 +200,14 @@ pub fn replan_goal(
         goal,
         catalog,
     );
-    let mut planned = plan(&desired, profile, catalog, block_minutes, clock.today())?;
+    let anchor = schedule_from(current.plan.anchor, clock);
+    let mut planned = plan(&desired, profile, catalog, block_minutes, anchor)?;
     for step in &mut planned.steps {
         if let Some(previous) = done.get(&step.skill_id) {
             *step = previous.clone();
         }
     }
-    let plan = finalize(planned.steps, clock.today(), &profile.availability)?;
+    let plan = finalize(planned.steps, anchor, &profile.availability)?;
     Ok(child(current, RevisionSource::Replan, plan, clock))
 }
 
@@ -299,6 +306,28 @@ mod tests {
         assert!(delta.changes.is_empty());
         assert_eq!(delta.eta_delta_days, 3);
         assert_eq!(delta.total_minutes_delta, 0);
+    }
+
+    #[test]
+    fn completing_a_step_later_does_not_leave_the_eta_in_the_past() {
+        let start = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = web_plan(&start, 7);
+        assert_eq!(revision.plan.anchor, date(2026, 12, 7));
+        let later = FixedClock::on(date(2026, 12, 28));
+        let done = complete_step(&revision, SkillId(1), &profile, &later).expect("done");
+        assert!(done.plan.eta >= date(2026, 12, 28));
+    }
+
+    #[test]
+    fn a_goal_change_keeps_a_missed_day_anchor() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (catalog, profile, revision) = web_plan(&clock, 7);
+        let missed = replan_missed_day(&revision, &profile, &clock).expect("missed");
+        assert_eq!(missed.plan.anchor, date(2026, 12, 8));
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed = replan_goal(&missed, &profile, &tool, &catalog, block, &clock).expect("goal");
+        assert_eq!(changed.plan.anchor, date(2026, 12, 8));
     }
 
     #[test]
