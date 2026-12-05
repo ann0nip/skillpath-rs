@@ -1,0 +1,592 @@
+//! Plan revisions. Re-planning returns a new revision and leaves the old one alone.
+
+use super::catalog::Catalog;
+use super::diff::{diff, PlanDiff};
+use super::error::PlanError;
+use super::gap::{force_skills, skills_to_plan};
+use super::plan::{finalize, next_study_day_after, plan, Plan};
+use super::types::{Goal, Profile, RevisionId, RevisionSource, SkillId};
+use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU16;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// A clock the planner can be given. Tests use [`FixedClock`].
+pub trait Clock: Send + Sync {
+    fn now(&self) -> DateTime<Utc>;
+
+    /// The learner's local calendar date. This is not the UTC date of [`Self::now`].
+    fn today(&self) -> NaiveDate;
+}
+
+/// The machine clock. Planning never reads the clock except through this trait.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+            return DateTime::UNIX_EPOCH;
+        };
+        let Ok(seconds) = i64::try_from(elapsed.as_secs()) else {
+            return DateTime::UNIX_EPOCH;
+        };
+        DateTime::from_timestamp(seconds, elapsed.subsec_nanos()).unwrap_or(DateTime::UNIX_EPOCH)
+    }
+
+    fn today(&self) -> NaiveDate {
+        Local::now().date_naive()
+    }
+}
+
+/// A clock fixed at one instant, for tests and for a replayed demo.
+///
+/// `today` is the local calendar date. It is stored on its own so a UTC
+/// instant just after midnight does not move the plan onto the next day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FixedClock {
+    now: DateTime<Utc>,
+    today: NaiveDate,
+}
+
+impl FixedClock {
+    /// Midnight UTC on `date`, with that date as the local day.
+    pub fn on(date: NaiveDate) -> Self {
+        let now = match date.and_hms_opt(0, 0, 0) {
+            Some(time) => Utc.from_utc_datetime(&time),
+            None => DateTime::UNIX_EPOCH,
+        };
+        Self { now, today: date }
+    }
+
+    /// `utc` read at `offset_east` (seconds east of UTC). UTC-3 is minus three hours.
+    pub fn at_offset(utc: DateTime<Utc>, offset_east: TimeDelta) -> Self {
+        let today = match utc.checked_add_signed(offset_east) {
+            Some(local) => local.date_naive(),
+            None => utc.date_naive(),
+        };
+        Self { now: utc, today }
+    }
+}
+
+impl Clock for FixedClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.now
+    }
+
+    fn today(&self) -> NaiveDate {
+        self.today
+    }
+}
+
+/// One stored plan. Revisions are never edited in place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanRevision {
+    pub id: RevisionId,
+    pub parent: Option<RevisionId>,
+    pub source: RevisionSource,
+    pub created_at: DateTime<Utc>,
+    pub plan: Plan,
+}
+
+/// Append-only history. Recording a revision does not change the earlier ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevisionLog {
+    revisions: Vec<PlanRevision>,
+}
+
+impl RevisionLog {
+    pub fn start(revision: PlanRevision) -> Self {
+        Self {
+            revisions: vec![revision],
+        }
+    }
+
+    pub fn revisions(&self) -> &[PlanRevision] {
+        &self.revisions
+    }
+
+    pub fn latest(&self) -> Option<&PlanRevision> {
+        self.revisions.last()
+    }
+
+    /// Appends `revision` when it names the current tip as its parent.
+    pub fn record(&mut self, revision: PlanRevision) -> Result<(), PlanError> {
+        let Some(latest) = self.revisions.last() else {
+            self.revisions.push(revision);
+            return Ok(());
+        };
+        if revision.parent != Some(latest.id) {
+            return Err(PlanError::NotAppended {
+                id: revision.id,
+                parent: latest.id,
+            });
+        }
+        if self
+            .revisions
+            .iter()
+            .any(|existing| existing.id == revision.id)
+        {
+            return Err(PlanError::DuplicateRevision(revision.id));
+        }
+        self.revisions.push(revision);
+        Ok(())
+    }
+}
+
+/// The first revision: a rules plan for `goal`, scheduled from `clock.today()`.
+pub fn initial_revision(
+    profile: &Profile,
+    goal: &Goal,
+    catalog: &Catalog,
+    block_minutes: NonZeroU16,
+    clock: &dyn Clock,
+) -> Result<PlanRevision, PlanError> {
+    let gap = skills_to_plan(profile, goal, catalog)?;
+    let plan = plan(&gap, profile, catalog, block_minutes, clock.today())?;
+    Ok(PlanRevision {
+        id: RevisionId(1),
+        parent: None,
+        source: RevisionSource::Initial,
+        created_at: clock.now(),
+        plan,
+    })
+}
+
+/// Marks one step done. The step stays in the plan, and the ETA uses what is left.
+pub fn complete_step(
+    current: &PlanRevision,
+    skill_id: SkillId,
+    profile: &Profile,
+    clock: &dyn Clock,
+) -> Result<PlanRevision, PlanError> {
+    let mut steps = current.plan.steps.clone();
+    let Some(step) = steps.iter_mut().find(|step| step.skill_id == skill_id) else {
+        return Err(PlanError::StepNotInPlan(skill_id));
+    };
+    if step.done {
+        return Err(PlanError::AlreadyDone(skill_id));
+    }
+    step.done = true;
+    let anchor = schedule_from(current.plan.anchor, clock);
+    let plan = finalize(steps, anchor, &profile.availability)?;
+    Ok(child(current, RevisionSource::UserEdit, plan, clock))
+}
+
+/// The first day the schedule may still use: the later of the stored anchor and today.
+fn schedule_from(anchor: NaiveDate, clock: &dyn Clock) -> NaiveDate {
+    let today = clock.today();
+    if anchor > today {
+        anchor
+    } else {
+        today
+    }
+}
+
+/// "Can't today": the same steps, scheduled from the next study day.
+///
+/// This is the only missed-day behaviour in this step. Offering to move a
+/// target date, add a block, or downgrade lessons is later work.
+pub fn replan_missed_day(
+    current: &PlanRevision,
+    profile: &Profile,
+    clock: &dyn Clock,
+) -> Result<PlanRevision, PlanError> {
+    let base = schedule_from(current.plan.anchor, clock);
+    let anchor = next_study_day_after(base, profile.availability.days_per_week)?;
+    let plan = finalize(current.plan.steps.clone(), anchor, &profile.availability)?;
+    Ok(child(current, RevisionSource::Replan, plan, clock))
+}
+
+/// Rebuilds the path for a new goal. Done steps stay done, with the action
+/// they had when they were completed, and a skill that drops out of the goal
+/// is still listed.
+pub fn replan_goal(
+    current: &PlanRevision,
+    profile: &Profile,
+    goal: &Goal,
+    catalog: &Catalog,
+    block_minutes: NonZeroU16,
+    clock: &dyn Clock,
+) -> Result<PlanRevision, PlanError> {
+    let done: BTreeMap<SkillId, _> = current
+        .plan
+        .steps
+        .iter()
+        .filter(|step| step.done)
+        .map(|step| (step.skill_id, step.clone()))
+        .collect();
+    let done_ids: BTreeSet<SkillId> = done.keys().copied().collect();
+    let desired = force_skills(
+        skills_to_plan(profile, goal, catalog)?,
+        &done_ids,
+        profile,
+        goal,
+        catalog,
+    );
+    let anchor = schedule_from(current.plan.anchor, clock);
+    let mut planned = plan(&desired, profile, catalog, block_minutes, anchor)?;
+    for step in &mut planned.steps {
+        if let Some(previous) = done.get(&step.skill_id) {
+            *step = previous.clone();
+        }
+    }
+    let plan = finalize(planned.steps, anchor, &profile.availability)?;
+    Ok(child(current, RevisionSource::Replan, plan, clock))
+}
+
+/// The diff a re-plan shows. Convenience for callers that hold revisions.
+pub fn revision_diff(before: &PlanRevision, after: &PlanRevision) -> PlanDiff {
+    diff(&before.plan, &after.plan)
+}
+
+fn child(
+    current: &PlanRevision,
+    source: RevisionSource,
+    plan: Plan,
+    clock: &dyn Clock,
+) -> PlanRevision {
+    PlanRevision {
+        id: RevisionId(current.id.0.saturating_add(1)),
+        parent: Some(current.id),
+        source,
+        created_at: clock.now(),
+        plan,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::catalog::Catalog;
+    use crate::domain::diff::{PlanDiff, StepChange};
+    use crate::domain::plan::study_days_missed;
+    use crate::domain::types::{Action, Availability};
+    use chrono::{Datelike, Local, TimeDelta, TimeZone, Utc, Weekday};
+    use std::sync::Arc;
+
+    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).expect("date")
+    }
+
+    fn catalog() -> Catalog {
+        Catalog::from_strs(
+            r#"[
+                {"id":1,"name":"Ownership","parent_id":null},
+                {"id":2,"name":"Borrowing","parent_id":1},
+                {"id":3,"name":"Async","parent_id":1},
+                {"id":4,"name":"Cargo","parent_id":null}
+            ]"#,
+            r#"[
+                {"id":1,"minutes":40,"requires":[],"transfers_from":[]},
+                {"id":2,"minutes":40,"requires":[{"id":1,"kind":"hard"}],"transfers_from":[]},
+                {"id":3,"minutes":40,"requires":[{"id":2,"kind":"hard"}],"transfers_from":[]},
+                {"id":4,"minutes":40,"requires":[],"transfers_from":[]}
+            ]"#,
+            r#"[
+                {"id":"web","name":"Web","required":[{"skill_id":3,"level":"working"}]},
+                {"id":"tool","name":"Tool","required":[{"skill_id":4,"level":"working"}]}
+            ]"#,
+        )
+        .expect("catalog")
+    }
+
+    fn web_plan(clock: &dyn Clock, days: u8) -> (Catalog, Profile, PlanRevision) {
+        let catalog = catalog();
+        let profile = Profile {
+            skills: Vec::new(),
+            availability: Availability {
+                minutes_per_day: 40,
+                days_per_week: days,
+            },
+        };
+        let goal = catalog.goal("web").expect("web").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let revision = initial_revision(&profile, &goal, &catalog, block, clock).expect("plan");
+        (catalog, profile, revision)
+    }
+
+    #[test]
+    fn missed_day_pushes_the_eta() {
+        let friday = FixedClock::on(date(2026, 12, 11));
+        assert_eq!(friday.today().weekday(), Weekday::Fri);
+        let catalog = catalog();
+        let profile = Profile {
+            skills: Vec::new(),
+            availability: Availability {
+                minutes_per_day: 60,
+                days_per_week: 5,
+            },
+        };
+        let goal = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let revision = initial_revision(&profile, &goal, &catalog, block, &friday).expect("plan");
+        assert_eq!(revision.plan.eta, date(2026, 12, 11));
+
+        let pushed = replan_missed_day(&revision, &profile, &friday).expect("replan");
+        assert_eq!(pushed.plan.steps, revision.plan.steps);
+        assert_eq!(pushed.plan.eta, date(2026, 12, 14));
+        assert_eq!(pushed.plan.eta.weekday(), Weekday::Mon);
+        let delta = revision_diff(&revision, &pushed);
+        assert!(delta.changes.is_empty());
+        assert_eq!(delta.eta_delta_days, 3);
+        assert_eq!(delta.total_minutes_delta, 0);
+    }
+
+    #[test]
+    fn completing_a_step_later_does_not_leave_the_eta_in_the_past() {
+        let start = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = web_plan(&start, 7);
+        assert_eq!(revision.plan.anchor, date(2026, 12, 7));
+        let later = FixedClock::on(date(2026, 12, 28));
+        let done = complete_step(&revision, SkillId(1), &profile, &later).expect("done");
+        assert!(done.plan.eta >= date(2026, 12, 28));
+    }
+
+    #[test]
+    fn a_goal_change_keeps_a_missed_day_anchor() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (catalog, profile, revision) = web_plan(&clock, 7);
+        let missed = replan_missed_day(&revision, &profile, &clock).expect("missed");
+        assert_eq!(missed.plan.anchor, date(2026, 12, 8));
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed = replan_goal(&missed, &profile, &tool, &catalog, block, &clock).expect("goal");
+        assert_eq!(changed.plan.anchor, date(2026, 12, 8));
+    }
+
+    #[test]
+    fn replan_never_loses_or_uncompletes_done_steps() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (catalog, profile, revision) = web_plan(&clock, 7);
+        assert_eq!(
+            revision
+                .plan
+                .steps
+                .iter()
+                .map(|step| step.skill_id.0)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        let done = complete_step(&revision, SkillId(1), &profile, &clock).expect("done");
+        let ownership = done
+            .plan
+            .steps
+            .iter()
+            .find(|step| step.skill_id == SkillId(1))
+            .expect("ownership");
+        assert!(ownership.done);
+        assert_eq!(ownership.action, Action::Learn);
+
+        let missed = replan_missed_day(&done, &profile, &clock).expect("missed");
+        let after_miss = missed
+            .plan
+            .steps
+            .iter()
+            .find(|step| step.skill_id == SkillId(1))
+            .expect("ownership");
+        assert!(after_miss.done);
+        assert_eq!(after_miss.action, Action::Learn);
+        assert_eq!(after_miss.minutes, ownership.minutes);
+        assert!(missed.plan.eta > done.plan.eta);
+
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed = replan_goal(&done, &profile, &tool, &catalog, block, &clock).expect("goal");
+        let kept: Vec<_> = changed
+            .plan
+            .steps
+            .iter()
+            .filter(|step| step.skill_id == SkillId(1))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].done);
+        assert_eq!(kept[0].action, Action::Learn);
+        assert!(changed
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.skill_id == SkillId(4)));
+        assert!(!changed
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.skill_id == SkillId(2) || step.skill_id == SkillId(3)));
+        // The profile still has no Rust skill, so a fresh plan would teach
+        // ownership again. The completed step is not reopened.
+        assert!(changed
+            .plan
+            .steps
+            .iter()
+            .all(|step| step.skill_id != SkillId(1) || step.done));
+    }
+
+    #[test]
+    fn every_replan_creates_a_revision_and_a_diff() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (catalog, profile, revision) = web_plan(&clock, 7);
+        let missed = replan_missed_day(&revision, &profile, &clock).expect("missed");
+        assert_eq!(missed.source, RevisionSource::Replan);
+        assert_eq!(missed.parent, Some(revision.id));
+        assert_ne!(missed.id, revision.id);
+        assert!(revision_diff(&revision, &missed).eta_delta_days > 0);
+
+        let done = complete_step(&revision, SkillId(1), &profile, &clock).expect("done");
+        assert_eq!(done.source, RevisionSource::UserEdit);
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed = replan_goal(&done, &profile, &tool, &catalog, block, &clock).expect("goal");
+        assert_eq!(changed.source, RevisionSource::Replan);
+        assert_eq!(changed.parent, Some(done.id));
+        let delta = revision_diff(&done, &changed);
+        assert!(delta.changes.iter().any(|change| matches!(
+            change,
+            StepChange::Added { skill_id, .. } if *skill_id == SkillId(4)
+        )));
+        assert!(delta.changes.iter().any(|change| matches!(
+            change,
+            StepChange::Removed { skill_id, .. } if *skill_id == SkillId(3)
+        )));
+        assert_ne!(delta.total_minutes_delta, 0);
+    }
+
+    #[test]
+    fn goal_change_replans_and_keeps_done_steps() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (catalog, profile, revision) = web_plan(&clock, 7);
+        let done = complete_step(&revision, SkillId(1), &profile, &clock).expect("done");
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed = replan_goal(&done, &profile, &tool, &catalog, block, &clock).expect("goal");
+        assert_eq!(changed.plan.steps.len(), 2);
+        assert!(changed
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.skill_id == SkillId(1) && step.done));
+        assert!(changed
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.skill_id == SkillId(4) && !step.done));
+    }
+
+    #[test]
+    fn nothing_changes_without_a_user_action() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (catalog, profile, revision) = web_plan(&clock, 7);
+        let snapshot = revision.clone();
+        let goal = catalog.goal("web").expect("web");
+        let _ = crate::domain::gap::gap(&profile, goal, &catalog);
+        let _ = crate::domain::plan::plan_goal(
+            &profile,
+            goal,
+            &catalog,
+            NonZeroU16::new(20).expect("block"),
+            clock.today(),
+        );
+        let _ = study_days_missed(date(2026, 12, 7), date(2026, 12, 9), 5);
+        assert_eq!(revision, snapshot);
+
+        let next = replan_missed_day(&revision, &profile, &clock).expect("replan");
+        assert_eq!(revision, snapshot);
+        assert!(next.plan.eta > snapshot.plan.eta);
+
+        let mut log = RevisionLog::start(snapshot.clone());
+        log.record(next).expect("append");
+        assert_eq!(log.revisions()[0], snapshot);
+        assert_eq!(log.revisions().len(), 2);
+        let skipped = replan_missed_day(&snapshot, &profile, &clock).expect("sibling");
+        let err = log.record(skipped).expect_err("not the tip");
+        assert!(matches!(err, PlanError::NotAppended { .. }));
+        assert_eq!(log.revisions()[0], snapshot);
+    }
+
+    #[test]
+    fn missed_study_days_are_counted_from_the_clock() {
+        assert_eq!(
+            study_days_missed(date(2026, 12, 7), date(2026, 12, 9), 5).expect("count"),
+            1
+        );
+        // Friday to Monday crosses the weekend, which is not a study day.
+        assert_eq!(
+            study_days_missed(date(2026, 12, 11), date(2026, 12, 14), 5).expect("count"),
+            0
+        );
+    }
+
+    #[test]
+    fn replan_functions_accept_a_shared_clock() {
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock::on(date(2026, 12, 7)));
+        let (catalog, profile, revision) = web_plan(clock.as_ref(), 7);
+        let missed = replan_missed_day(&revision, &profile, clock.as_ref()).expect("missed day");
+        let done = complete_step(&revision, SkillId(1), &profile, clock.as_ref()).expect("done");
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed =
+            replan_goal(&done, &profile, &tool, &catalog, block, clock.as_ref()).expect("goal");
+        assert_eq!(missed.source, RevisionSource::Replan);
+        assert!(changed
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.skill_id == SkillId(1) && step.done));
+    }
+
+    #[test]
+    fn the_system_clock_uses_the_local_date() {
+        let now = SystemClock.now();
+        assert!(now >= DateTime::UNIX_EPOCH);
+        assert_eq!(SystemClock.today(), Local::now().date_naive());
+    }
+
+    #[test]
+    fn a_late_evening_west_of_utc_keeps_the_local_date() {
+        // 21:00 on Dec 7 in UTC-3 is 00:00 UTC on Dec 8.
+        let utc = Utc
+            .with_ymd_and_hms(2026, 12, 8, 0, 0, 0)
+            .single()
+            .expect("utc instant");
+        assert_eq!(utc.date_naive(), date(2026, 12, 8));
+        let offset = TimeDelta::try_hours(-3).expect("offset");
+        let clock = FixedClock::at_offset(utc, offset);
+        assert_eq!(clock.today(), date(2026, 12, 7));
+
+        let (_, _, revision) = web_plan(&clock, 7);
+        assert_eq!(revision.plan.anchor, date(2026, 12, 7));
+        // Days strictly between Dec 5 and the local date. UTC would count two.
+        let missed = study_days_missed(date(2026, 12, 5), clock.today(), 7).expect("count");
+        assert_eq!(missed, 1);
+    }
+
+    #[test]
+    fn a_revision_round_trips_through_json() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = web_plan(&clock, 5);
+        let json = serde_json::to_string(&revision).expect("serialize revision");
+        let back: PlanRevision = serde_json::from_str(&json).expect("deserialize revision");
+        assert_eq!(back, revision);
+
+        let profile_json = serde_json::to_string(&profile).expect("serialize profile");
+        let profile_back: Profile =
+            serde_json::from_str(&profile_json).expect("deserialize profile");
+        assert_eq!(profile_back, profile);
+
+        let delta = revision_diff(&revision, &revision);
+        let diff_json = serde_json::to_string(&delta).expect("serialize diff");
+        let diff_back: PlanDiff = serde_json::from_str(&diff_json).expect("deserialize diff");
+        assert_eq!(diff_back, delta);
+    }
+
+    #[test]
+    fn completing_an_unknown_step_fails() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = web_plan(&clock, 7);
+        let err = complete_step(&revision, SkillId(4), &profile, &clock).expect_err("missing");
+        assert_eq!(err, PlanError::StepNotInPlan(SkillId(4)));
+        let done = complete_step(&revision, SkillId(1), &profile, &clock).expect("done");
+        let err = complete_step(&done, SkillId(1), &profile, &clock).expect_err("twice");
+        assert_eq!(err, PlanError::AlreadyDone(SkillId(1)));
+    }
+}

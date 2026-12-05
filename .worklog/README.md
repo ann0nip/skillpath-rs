@@ -113,6 +113,19 @@ The first command should list the commits for that decision. The second should s
 
 ---
 
+### D6. Deterministic domain core
+
+- **When:** day 2
+- **Area:** domain
+- **Context:** The starter graph has no Rust skills, and its ids are numbers. The design sketched a string id and a curated sidecar the LLM does not invent.
+- **Choice:** Add the Rust track in a free id range and keep the original 100 entries byte-for-byte. `SkillId` is a `u32` newtype. Curated prerequisites and Full/Partial transfers live in `skill_meta.json`; everything else gets defaults. Plans are append-only revisions with one semantic diff.
+- **Why:** The demo is a TypeScript developer aiming at a Rust backend. Numeric ids match the file. The same inputs always yield the same gap, order, durations and diff, with or without the LLM.
+- **Agent's role:** The agent wrote the skills, the catalog checks, and the pure functions. The developer reviews the curated graph.
+- **Commits:** `3d48ae4`, `9b3354f`, `875e4fa`, `5a1e04f`, `9ab2f3f`, `4cd3c0b`, `89167eb`, `474eee4`, `afb4822`, `ead2920`, `8b35d81`
+- **Looking back:** Too early to assess. The UI does not use the core yet.
+
+---
+
 ### D7. LLM stack, hand-rolled, xAI only
 
 - **When:** day 2

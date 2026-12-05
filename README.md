@@ -12,7 +12,9 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 - ✅ Health endpoint
 - ✅ Unit tests for skill graph
 
-**Next batches:** Profile management, gap analysis, learning path generation, progress tracking, agent feature with LLM.
+**Domain core:** Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. No pages yet. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
+
+**Next:** The rules-only UI, then the LLM advisor.
 
 ## Stack Choice
 
@@ -100,12 +102,15 @@ curl http://localhost:3000/health
 
 ```
 .
-├── skills.json          # Skill graph data (100 skills from starter kit)
+├── skills.json          # Skill graph (100 starter skills plus the Rust track)
+├── data/
+│   ├── skill_meta.json  # Minutes, hard and soft prerequisites, transfers
+│   └── goals.json       # Goal presets; the demo preset is first
 ├── src/
 │   ├── main.rs          # Axum server entry point
 │   ├── lib.rs           # Library root
 │   ├── config.rs        # Environment variables, read once at startup
-│   ├── domain/          # Deterministic planning core (empty for now)
+│   ├── domain/          # Catalog, gap, plan, revisions, and semantic diff
 │   ├── llm/             # LLM advisor: client, decorators, parser, agent loop
 │   ├── error.rs         # Error types (thiserror)
 │   └── skill_graph.rs   # Skill graph with validation & tests
@@ -116,12 +121,37 @@ curl http://localhost:3000/health
 
 ## Skills Data
 
-The service loads a graph of 100 skills from `skills.json`. Each skill has:
+The service loads `skills.json`. Each skill has exactly three fields:
 - `id`: Unique identifier
 - `name`: Skill name
 - `parent_id`: Optional parent. Hierarchy only, not a prerequisite tree. Prerequisites live in `skill_meta.json` (DESIGN_v2 §6.4).
 
-The skill graph validates all parent references at startup.
+The first 100 entries are the starter-kit graph, unchanged and in the original order. The starter ids already run past 1000 (the highest is 1628), so the Rust track uses a free range starting at 2000. Those skills are the demo goal "TypeScript developer to Rust backend":
+
+| Id | Name | Parent |
+|---|---|---|
+| 2000 | Rust | — |
+| 2001 | Ownership | Rust |
+| 2002 | Borrowing | Rust |
+| 2003 | Lifetimes | Rust |
+| 2004 | Traits | Rust |
+| 2005 | Error handling | Rust |
+| 2006 | Async/await in Rust | Rust |
+| 2007 | Tokio | Rust |
+| 2008 | Axum | Rust |
+| 2009 | Serde | Rust |
+| 2010 | Cargo and testing | Rust |
+
+The skill graph validates all parent references at startup. `data/skill_meta.json` and `data/goals.json` are embedded with it. Startup rejects an unknown id, a hard-prerequisite cycle, or a lesson length outside 10–240 minutes, and the error does not name a file path. Skills with no curated row get a 60 minute lesson and no prerequisites or transfers.
+
+Goal presets, demo first:
+
+| Id | Name |
+|---|---|
+| `rust-backend` | TypeScript developer to Rust backend |
+| `rust-fundamentals` | Rust fundamentals |
+| `rust-async` | Async Rust |
+| `rust-web` | Rust web service |
 
 ## Development
 
