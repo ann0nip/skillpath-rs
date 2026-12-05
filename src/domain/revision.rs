@@ -613,6 +613,83 @@ mod tests {
     }
 
     #[test]
+    fn goal_change_does_not_move_done_steps() {
+        let catalog = Catalog::from_strs(
+            r#"[
+                {"id":1,"name":"One","parent_id":null},
+                {"id":2,"name":"Two","parent_id":null},
+                {"id":3,"name":"Three","parent_id":null}
+            ]"#,
+            r#"[
+                {"id":1,"minutes":30,"requires":[],"transfers_from":[]},
+                {"id":2,"minutes":30,"requires":[],"transfers_from":[]},
+                {"id":3,"minutes":30,"requires":[],"transfers_from":[]}
+            ]"#,
+            r#"[
+                {"id":"first","name":"First","required":[
+                    {"skill_id":1,"level":"working"},
+                    {"skill_id":2,"level":"working"},
+                    {"skill_id":3,"level":"working"}
+                ]},
+                {"id":"later","name":"Later","required":[
+                    {"skill_id":2,"level":"working"},
+                    {"skill_id":3,"level":"working"}
+                ]}
+            ]"#,
+        )
+        .expect("catalog");
+        let profile = Profile {
+            skills: Vec::new(),
+            availability: Availability {
+                minutes_per_day: 60,
+                days_per_week: 5,
+                target_date: None,
+            },
+            goal_id: GoalId::new("first"),
+        };
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let first = catalog.goal("first").expect("first").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let revision = initial_revision(&profile, &first, &catalog, block, &clock).expect("plan");
+        assert_eq!(
+            revision
+                .plan
+                .steps
+                .iter()
+                .map(|step| step.skill_id.0)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        let done = complete_step(&revision, SkillId(1), &profile, &clock).expect("done");
+        let later = catalog.goal("later").expect("later").clone();
+        let changed =
+            replan_goal(&done, &profile, &later, &catalog, block, &clock).expect("replan");
+        assert_eq!(
+            changed
+                .plan
+                .steps
+                .iter()
+                .map(|step| step.skill_id.0)
+                .collect::<Vec<_>>(),
+            vec![2, 3, 1]
+        );
+        assert!(changed
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.skill_id == SkillId(1) && step.is_done()));
+        let delta = revision_diff(&done, &changed);
+        assert!(
+            delta.changes.iter().all(|change| !matches!(
+                change,
+                StepChange::Moved { skill_id, .. } if *skill_id == SkillId(1)
+            )),
+            "a done step was reported as moved: {:?}",
+            delta.changes
+        );
+    }
+
+    #[test]
     fn goal_change_replans_and_keeps_done_steps() {
         let clock = FixedClock::on(date(2026, 12, 7));
         let (catalog, profile, revision) = web_plan(&clock, 7);
