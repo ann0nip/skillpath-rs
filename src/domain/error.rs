@@ -121,9 +121,6 @@ pub enum PlanError {
     #[error("block {part} of skill {skill} is not the next block")]
     StaleBlock { skill: SkillId, part: u16 },
 
-    #[error("revision {id} does not follow {parent}")]
-    NotAppended { id: RevisionId, parent: RevisionId },
-
     #[error("revision {0} already exists")]
     DuplicateRevision(RevisionId),
 

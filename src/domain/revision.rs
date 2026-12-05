@@ -114,22 +114,7 @@ impl RevisionLog {
     /// Checks that ids are unique and that each revision's parent is the
     /// previous revision. The first revision has no parent.
     pub fn from_revisions(revisions: Vec<PlanRevision>) -> Result<Self, PlanError> {
-        let mut seen = BTreeSet::new();
-        for (index, revision) in revisions.iter().enumerate() {
-            if !seen.insert(revision.id) {
-                return Err(PlanError::DuplicateRevision(revision.id));
-            }
-            if index == 0 {
-                if revision.parent.is_some() {
-                    return Err(PlanError::BrokenRevisionChain(revision.id));
-                }
-                continue;
-            }
-            let previous = &revisions[index - 1];
-            if revision.parent != Some(previous.id) || revision.id <= previous.id {
-                return Err(PlanError::BrokenRevisionChain(revision.id));
-            }
-        }
+        validate_chain(&revisions)?;
         Ok(Self { revisions })
     }
 
@@ -169,28 +154,35 @@ impl RevisionLog {
         self.revisions.last()
     }
 
-    /// Appends `revision` when it names the current tip as its parent.
+    /// Appends `revision` when the log plus that revision would still load.
     pub fn record(&mut self, revision: PlanRevision) -> Result<(), PlanError> {
-        let Some(latest) = self.revisions.last() else {
-            self.revisions.push(revision);
-            return Ok(());
-        };
-        if revision.parent != Some(latest.id) {
-            return Err(PlanError::NotAppended {
-                id: revision.id,
-                parent: latest.id,
-            });
-        }
-        if self
-            .revisions
-            .iter()
-            .any(|existing| existing.id == revision.id)
-        {
-            return Err(PlanError::DuplicateRevision(revision.id));
-        }
-        self.revisions.push(revision);
+        let mut proposed = self.revisions.clone();
+        proposed.push(revision);
+        validate_chain(&proposed)?;
+        self.revisions = proposed;
         Ok(())
     }
+}
+
+/// The same rules `from_revisions` uses on the way back in.
+fn validate_chain(revisions: &[PlanRevision]) -> Result<(), PlanError> {
+    let mut seen = BTreeSet::new();
+    for (index, revision) in revisions.iter().enumerate() {
+        if !seen.insert(revision.id) {
+            return Err(PlanError::DuplicateRevision(revision.id));
+        }
+        if index == 0 {
+            if revision.parent.is_some() {
+                return Err(PlanError::BrokenRevisionChain(revision.id));
+            }
+            continue;
+        }
+        let previous = &revisions[index - 1];
+        if revision.parent != Some(previous.id) || revision.id <= previous.id {
+            return Err(PlanError::BrokenRevisionChain(revision.id));
+        }
+    }
+    Ok(())
 }
 
 impl Serialize for RevisionLog {
@@ -805,9 +797,12 @@ mod tests {
         assert_eq!(log.revisions()[0], snapshot);
         assert_eq!(log.revisions().len(), 2);
         let skipped = replan_missed_day(&snapshot, &profile, &clock).expect("sibling");
-        let err = log.record(skipped).expect_err("not the tip");
-        assert!(matches!(err, PlanError::NotAppended { .. }));
+        let err = log.record(skipped.clone()).expect_err("not the tip");
+        let mut chain = log.revisions().to_vec();
+        chain.push(skipped);
+        assert_eq!(err, RevisionLog::from_revisions(chain).expect_err("reload"));
         assert_eq!(log.revisions()[0], snapshot);
+        assert_eq!(log.revisions().len(), 2);
     }
 
     #[test]
@@ -1029,6 +1024,22 @@ mod tests {
         assert_eq!(kept.blocks, kept_blocks);
         assert_eq!(kept.done_blocks, 1);
         assert_eq!(kept.minutes, 50);
+    }
+
+    #[test]
+    fn record_and_reload_agree_on_a_low_id() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, _, revision) = web_plan(&clock, 7);
+        let mut log = RevisionLog::from_revisions(vec![revision.clone()]).expect("log");
+        let mut low = revision.clone();
+        low.id = RevisionId(0);
+        low.parent = Some(revision.id);
+        let recorded = log.record(low.clone());
+        let mut chain = log.revisions().to_vec();
+        chain.push(low);
+        let reloaded = RevisionLog::from_revisions(chain);
+        assert_eq!(recorded.expect_err("low id"), reloaded.expect_err("reload"));
+        assert_eq!(log.revisions().len(), 1);
     }
 
     #[test]
