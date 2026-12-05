@@ -537,6 +537,45 @@ if failed:
 print("session export test: account and SSH redaction ok")
 PY
 
+# An account object or array inside JSON text is not rewritten by the export.
+# The scan must fail it, so the export exits non-zero and writes nothing.
+nested_acct_input=$(mktemp)
+nested_acct_dir=$(mktemp -d)
+python3 - "$nested_acct_input" "$acct_piece" <<'PY'
+import json
+import sys
+
+path, acct_piece = sys.argv[1:]
+acct = acct_piece * 4
+# The key is a name, so this file never holds an account key before an object.
+key = "account"
+rows = [
+    {"content": json.dumps({key: {"hash": acct}})},
+    {"content": json.dumps({key: [acct]})},
+]
+with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    for row in rows:
+        handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+PY
+nested_acct_cmd=("$BASH" scripts/export-session.sh --tool claude --batch 4 --date 2026-12-05 --input "$nested_acct_input" --out-dir "$nested_acct_dir")
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  nested_acct_cmd+=(--allow-no-gitleaks)
+fi
+nested_acct_status=0
+"${nested_acct_cmd[@]}" >/dev/null 2>&1 || nested_acct_status=$?
+nested_acct_left=$(find "$nested_acct_dir" -mindepth 1 -print)
+rm -f "$nested_acct_input"
+rm -rf "$nested_acct_dir"
+if [[ "$nested_acct_status" -eq 0 || -n "$nested_acct_left" ]]; then
+  echo "session export test: an account object in JSON text exported (exit ${nested_acct_status})" >&2
+  exit 1
+fi
+if [[ "$(export_temps)" != "$temps_before" ]]; then
+  echo "session export test: the account object export left a temp file in var/" >&2
+  exit 1
+fi
+echo "session export test: account object export fails ok"
+
 # Claude transcripts log the request beta flags as an array of dated names. The
 # default rules read the name after a flag such as oauth-2025-04-20 as a key.
 # .gitleaks.toml drops only that match: the list exports clean, and a fake key
@@ -793,6 +832,12 @@ expect_redaction_hit "the escaped account value" "{${content_key}:${dq}{${acct_e
 # JSON text inside JSON text: each quote has three backslashes in the file.
 esc3_q="${bs}${bs}${bs}${dq}"
 expect_redaction_hit "the double-escaped account value" "{${content_key}:${dq}{${esc_q}stdout${esc_q}:${esc_q}{${esc3_q}account${esc3_q}: ${esc3_q}${acct_hex}${esc3_q}}${esc_q}}${dq}}"
+# An object or array value: the export leaves it inside JSON text, so the scan
+# is what stops it.
+expect_redaction_hit "the account object" "{${acct_raw}: {${dq}hash${dq}: ${dq}${acct_hex}${dq}}}"
+expect_redaction_hit "the account array" "{${acct_raw}: [${dq}${acct_hex}${dq}]}"
+expect_redaction_hit "the escaped account object" "{${content_key}:${dq}{${acct_esc}: {${esc_q}hash${esc_q}: ${esc_q}${acct_hex}${esc_q}}}${dq}}"
+expect_redaction_hit "the escaped account array" "{${content_key}:${dq}{${acct_esc}: [${esc_q}${acct_hex}${esc_q}]}${dq}}"
 expect_redaction_clean "the account placeholder" "{${acct_raw}:${dq}<id>${dq},${content_key}:${dq}{${acct_esc}:${esc_q}<id>${esc_q}}${dq}}"
 expect_redaction_clean "the double-escaped account placeholder" "{${content_key}:${dq}{${esc3_q}account${esc3_q}: ${esc3_q}<id>${esc3_q}}${dq}}"
 expect_redaction_clean "a null account" "{${acct_raw}:null}"

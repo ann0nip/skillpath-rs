@@ -44,12 +44,14 @@ avatar_pattern="${avatar_host}${avatar_user}[0-9]+"
 sp='[[:space:]]*'
 login_id_pattern="\"${login_word}\"${sp}:${sp}\"[^\"]*\"${sp},${sp}\"${id_word}\"${sp}:${sp}[0-9]+"
 login_id_esc_pattern="\\\\\"${login_word}\\\\\"${sp}:${sp}\\\\\"[^\\\\\"]*\\\\\"${sp},${sp}\\\\\"${id_word}\\\\\"${sp}:${sp}[0-9]+"
-# An account value other than the <id> placeholder: a string or a number, with
-# raw quotes or with the escaped quotes of JSON text inside a string, nested
-# any number of times (one or more backslashes). A null is not a hit. Matched
-# by key, so a sha256 checksum elsewhere is not a hit.
-account_pattern="\"${account_word}\"${sp}:${sp}(\"[^\"<]|-?[0-9])"
-account_esc_pattern="(\\\\)+\"${account_word}(\\\\)+\"${sp}:${sp}((\\\\)+\"[^\"<\\\\]|-?[0-9])"
+# An account value other than the <id> placeholder: a string, a number, an
+# object or an array, with raw quotes or with the escaped quotes of JSON text
+# inside a string, nested any number of times (one or more backslashes). The
+# export does not rewrite an object or array inside JSON text, so this is what
+# stops one. A null is not a hit. Matched by key, so a sha256 checksum
+# elsewhere is not a hit.
+account_pattern="\"${account_word}\"${sp}:${sp}(\"[^\"<]|-?[0-9]|[{[])"
+account_esc_pattern="(\\\\)+\"${account_word}(\\\\)+\"${sp}:${sp}((\\\\)+\"[^\"<\\\\]|-?[0-9]|[{[])"
 # Any ssh-, ecdsa- or sk- key or certificate type followed by its base64 body,
 # which starts with AAAA. Matched by that shape, not by a list of types.
 ssh_key_pattern='(ssh|ecdsa|sk)-[A-Za-z0-9.@-]+[[:space:]]+AAAA[A-Za-z0-9+/]{8,}'
