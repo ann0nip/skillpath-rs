@@ -4,7 +4,7 @@
 | --- | --- |
 | `<path>` | The home directory, an absolute path under `/Users/` or `/home/`, a URL-encoded home path, or the same folders written with dashes |
 | `<email>` | Email addresses, including noreply addresses |
-| `<id>` | UUIDs (including after an underscore), Cursor session ids, GitHub node ids, avatar and login-adjacent account ids, the value of any `account` key, SSH public keys (`ssh-ed25519`, `ssh-rsa`, `ecdsa-sha2-*`, `sk-ssh-*` with their base64 body), whole SSH signature blocks, and extra ids listed in `var/redact-extra.txt` |
+| `<id>` | UUIDs (including after an underscore), Cursor session ids, GitHub node ids, avatar and login-adjacent account ids, the value of any `account` key, SSH public keys and certificates (any `ssh-*`, `ecdsa-*` or `sk-*` type followed by a base64 body that starts with `AAAA`), whole SSH signature blocks, and extra ids listed in `var/redact-extra.txt` |
 | `<secret>` | Token-shaped strings (`sk-` or `xai-` plus a long suffix, and `ghp_` / `gho_` / `ghs_` / `ghr_` / `ghu_` / `github_pat_` tokens) |
 | `<user>` | The runtime account name (also with `_` written as `-`), the short hostname, and any extra names listed in `var/redact-users.txt` |
 | `<link>` | A Cursor agent link: the agents URL with / or ?, and the bcId parameter |

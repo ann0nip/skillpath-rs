@@ -461,6 +461,11 @@ heads = (
     ("rsa", "ssh-rsa", "B3NzaC1yc2E"),
     ("ecdsa", "ecdsa-sha2-nistp256", "E2VjZHNhLXNoYTItbmlzdHAyNTY"),
     ("sk", "sk-ssh-ed25519" + "@" + "openssh.com", "GnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t"),
+    # Types outside the first fixed list: a certificate, DSA and a
+    # security-key ECDSA key.
+    ("cert", "ssh-ed25519-cert-v01" + "@" + "openssh.com", "IHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29t"),
+    ("dss", "ssh-dss", "B3NzaC1kc3M"),
+    ("skecdsa", "sk-ecdsa-sha2-nistp256" + "@" + "openssh.com", "InNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20"),
 )
 begin = dash + "BEGIN SSH " + word + dash
 end = dash + "END SSH " + word + dash
@@ -518,7 +523,7 @@ expected = {
     "checksum": {"sha256": sum_hex, "content": sum_hex + "  gitleaks_8.30.1_linux_x64.tar.gz"},
     "prose": {"content": "Use an ssh-ed25519 key or an ssh-rsa key."},
 }
-for label in ("ed25519", "rsa", "ecdsa", "sk"):
+for label in ("ed25519", "rsa", "ecdsa", "sk", "cert", "dss", "skecdsa"):
     expected["ssh_raw_" + label] = {"content": "pub <id> laptop"}
     expected["ssh_json_" + label] = {"content": '{"stdout": "pub <id>"}'}
 failed = False
@@ -794,10 +799,14 @@ expect_redaction_clean "a null account" "{${acct_raw}:null}"
 expect_redaction_clean "the sha256 checksum" "{${dq}sha256${dq}:${dq}${sum_hex}${dq},${content_key}:${dq}${sum_hex}  gitleaks_8.30.1_linux_x64.tar.gz${dq}}"
 
 at='@'
-pub_types=(ssh-ed25519 ssh-rsa ecdsa-sha2-nistp256 "sk-ssh-ed25519${at}openssh.com")
-pub_heads=(C3NzaC1lZDI1NTE5 B3NzaC1yc2E E2VjZHNhLXNoYTItbmlzdHAyNTY GnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t)
+# The last three types were missing from the first fixed list. Only ssh-dss
+# shows that in the scan: the certificate and sk-ecdsa types end in
+# @openssh.com, which the email rule reports anyway. The export test above
+# shows all three.
+pub_types=(ssh-ed25519 ssh-rsa ecdsa-sha2-nistp256 "sk-ssh-ed25519${at}openssh.com" "ssh-ed25519-cert-v01${at}openssh.com" ssh-dss "sk-ecdsa-sha2-nistp256${at}openssh.com")
+pub_heads=(C3NzaC1lZDI1NTE5 B3NzaC1yc2E E2VjZHNhLXNoYTItbmlzdHAyNTY GnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t IHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29t B3NzaC1kc3M InNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20)
 i=0
-while [[ "$i" -lt 4 ]]; do
+while [[ "$i" -lt "${#pub_types[@]}" ]]; do
   pub="${pub_types[$i]} AAAA${pub_heads[$i]}Qm${i}Xv7Lr2Kp9Tz4Wn6Hb8Jd"
   expect_redaction_hit "the ${pub_types[$i]} key" "pub ${pub} laptop"
   # Right after an escaped quote, so a rule that wants a space before the

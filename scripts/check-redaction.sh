@@ -50,8 +50,9 @@ login_id_esc_pattern="\\\\\"${login_word}\\\\\"${sp}:${sp}\\\\\"[^\\\\\"]*\\\\\"
 # by key, so a sha256 checksum elsewhere is not a hit.
 account_pattern="\"${account_word}\"${sp}:${sp}(\"[^\"<]|-?[0-9])"
 account_esc_pattern="(\\\\)+\"${account_word}(\\\\)+\"${sp}:${sp}((\\\\)+\"[^\"<\\\\]|-?[0-9])"
-# An SSH public key type followed by its base64 body, which starts with AAAA.
-ssh_key_pattern='(ssh-ed25519|ssh-rsa|ecdsa-sha2-[A-Za-z0-9-]+|sk-ssh-[A-Za-z0-9-]+)(@openssh\.com)?[[:space:]]+AAAA[A-Za-z0-9+/]{8,}'
+# Any ssh-, ecdsa- or sk- key or certificate type followed by its base64 body,
+# which starts with AAAA. Matched by that shape, not by a list of types.
+ssh_key_pattern='(ssh|ecdsa|sk)-[A-Za-z0-9.@-]+[[:space:]]+AAAA[A-Za-z0-9+/]{8,}'
 # Either marker of an SSH signature block. The export replaces a whole block,
 # so a marker left behind means a block it could not match, such as a cut one.
 ssh_sig_pattern="-----(BEGIN|END) SSH ${sig_word}-----"
