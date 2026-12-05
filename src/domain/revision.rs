@@ -6,7 +6,7 @@ use super::error::PlanError;
 use super::gap::{force_skills, skills_to_plan};
 use super::plan::{finalize, next_study_day_after, plan, Plan};
 use super::types::{Goal, Profile, RevisionId, RevisionSource, SkillId};
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Utc};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,9 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub trait Clock: Send + Sync {
     fn now(&self) -> DateTime<Utc>;
 
-    fn today(&self) -> NaiveDate {
-        self.now().date_naive()
-    }
+    /// The learner's local calendar date. This is not the UTC date of [`Self::now`].
+    fn today(&self) -> NaiveDate;
 }
 
 /// The machine clock. Planning never reads the clock except through this trait.
@@ -34,24 +33,49 @@ impl Clock for SystemClock {
         };
         DateTime::from_timestamp(seconds, elapsed.subsec_nanos()).unwrap_or(DateTime::UNIX_EPOCH)
     }
+
+    fn today(&self) -> NaiveDate {
+        Local::now().date_naive()
+    }
 }
 
 /// A clock fixed at one instant, for tests and for a replayed demo.
+///
+/// `today` is the local calendar date. It is stored on its own so a UTC
+/// instant just after midnight does not move the plan onto the next day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FixedClock(pub DateTime<Utc>);
+pub struct FixedClock {
+    now: DateTime<Utc>,
+    today: NaiveDate,
+}
 
 impl FixedClock {
+    /// Midnight UTC on `date`, with that date as the local day.
     pub fn on(date: NaiveDate) -> Self {
-        match date.and_hms_opt(0, 0, 0) {
-            Some(time) => Self(Utc.from_utc_datetime(&time)),
-            None => Self(DateTime::UNIX_EPOCH),
-        }
+        let now = match date.and_hms_opt(0, 0, 0) {
+            Some(time) => Utc.from_utc_datetime(&time),
+            None => DateTime::UNIX_EPOCH,
+        };
+        Self { now, today: date }
+    }
+
+    /// `utc` read at `offset_east` (seconds east of UTC). UTC-3 is minus three hours.
+    pub fn at_offset(utc: DateTime<Utc>, offset_east: TimeDelta) -> Self {
+        let today = match utc.checked_add_signed(offset_east) {
+            Some(local) => local.date_naive(),
+            None => utc.date_naive(),
+        };
+        Self { now: utc, today }
     }
 }
 
 impl Clock for FixedClock {
     fn now(&self) -> DateTime<Utc> {
-        self.0
+        self.now
+    }
+
+    fn today(&self) -> NaiveDate {
+        self.today
     }
 }
 
@@ -238,7 +262,7 @@ mod tests {
     use crate::domain::diff::StepChange;
     use crate::domain::plan::study_days_missed;
     use crate::domain::types::{Action, Availability};
-    use chrono::{Datelike, Weekday};
+    use chrono::{Datelike, Local, TimeDelta, TimeZone, Utc, Weekday};
     use std::sync::Arc;
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
@@ -510,10 +534,29 @@ mod tests {
     }
 
     #[test]
-    fn the_system_clock_returns_a_utc_instant() {
+    fn the_system_clock_uses_the_local_date() {
         let now = SystemClock.now();
         assert!(now >= DateTime::UNIX_EPOCH);
-        assert_eq!(SystemClock.today(), now.date_naive());
+        assert_eq!(SystemClock.today(), Local::now().date_naive());
+    }
+
+    #[test]
+    fn a_late_evening_west_of_utc_keeps_the_local_date() {
+        // 21:00 on Dec 7 in UTC-3 is 00:00 UTC on Dec 8.
+        let utc = Utc
+            .with_ymd_and_hms(2026, 12, 8, 0, 0, 0)
+            .single()
+            .expect("utc instant");
+        assert_eq!(utc.date_naive(), date(2026, 12, 8));
+        let offset = TimeDelta::try_hours(-3).expect("offset");
+        let clock = FixedClock::at_offset(utc, offset);
+        assert_eq!(clock.today(), date(2026, 12, 7));
+
+        let (_, _, revision) = web_plan(&clock, 7);
+        assert_eq!(revision.plan.anchor, date(2026, 12, 7));
+        // Days strictly between Dec 5 and the local date. UTC would count two.
+        let missed = study_days_missed(date(2026, 12, 5), clock.today(), 7).expect("count");
+        assert_eq!(missed, 1);
     }
 
     #[test]
