@@ -155,7 +155,8 @@ fn check_parent_cycles(skills: &BTreeMap<SkillId, SkillNode>) -> Result<(), Cata
         let mut current = start;
         loop {
             if !seen.insert(current) {
-                return Err(CatalogError::ParentCycle(start));
+                // Name a skill that repeats, not the skill that first reached the loop.
+                return Err(CatalogError::ParentCycle(current));
             }
             let Some(parent) = skills.get(&current).and_then(|skill| skill.parent_id) else {
                 break;
@@ -577,6 +578,27 @@ mod tests {
         let err = Catalog::from_strs(&skills, "[]", "[]").unwrap_err();
         assert_no_path(&err);
         assert!(matches!(err, CatalogError::ParentCycle(_)));
+    }
+
+    #[test]
+    fn a_parent_cycle_names_a_skill_in_the_loop() {
+        // 1 points at the loop 5 → 6 → 5. The error must name 5 or 6, not 1.
+        let skills = skill_json(&[
+            (1, "Outside", Some(5)),
+            (5, "Loop", Some(6)),
+            (6, "Back", Some(5)),
+        ]);
+        let err = Catalog::from_strs(&skills, "[]", "[]").unwrap_err();
+        assert_no_path(&err);
+        match err {
+            CatalogError::ParentCycle(id) => {
+                assert!(
+                    id == SkillId(5) || id == SkillId(6),
+                    "cycle named {id}, which is outside the loop"
+                );
+            }
+            other => panic!("expected a parent cycle, got {other}"),
+        }
     }
 
     #[test]
