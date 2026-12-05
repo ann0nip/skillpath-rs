@@ -224,6 +224,16 @@ ssh_sig_re = re.compile(
     "-----BEGIN SSH " + sig_word + "-----.*?-----END SSH " + sig_word + "-----",
     re.S,
 )
+# An OpenSSH key fingerprint, as printed by ssh-keygen -l, git log
+# --format=%GK and git log --show-signature: uppercase SHA256:, then 43
+# base64 characters and an optional padding "=". The mark is built from
+# pieces so this file has no literal fingerprint. It must start a token and
+# the body must end, so a longer digest stays whole. A lowercase sha256:
+# hex digest is a different shape and is kept.
+fp_mark = "SHA" + "256:"
+ssh_fp_re = re.compile(
+    r"(?<![A-Za-z0-9])" + fp_mark + r"[A-Za-z0-9+/]{43}=?(?![A-Za-z0-9+/=])"
+)
 timestamp_re = re.compile(r"^\d{4}-\d{2}-\d{2}T")
 report_date = os.environ.get("REPORT_DATE") == "1"
 earliest = None
@@ -285,6 +295,7 @@ def redact_text(text):
     # ends in @openssh.com, and leave the key body behind.
     text = ssh_sig_re.sub("<id>", text)
     text = ssh_key_re.sub("<id>", text)
+    text = ssh_fp_re.sub("<id>", text)
     text = link_re.sub("<link>", text)
     text = avatar_re.sub("avatars.githubusercontent.com/u/<id>", text)
     text = login_id_re.sub(replace_login_id, text)

@@ -445,19 +445,37 @@ if [[ "$clean_name" != "${today}_batch-3_cursor.jsonl" ]]; then
   exit 1
 fi
 
-# Account values, SSH public keys and SSH signature blocks become <id>, both
-# as parsed JSON and as JSON text inside a string. A sha256 checksum under
-# another key and prose that names a key type are kept. The values are joined
-# at run time, so this file holds none of them whole.
+# Account values, SSH public keys, SSH signature blocks and uppercase SHA256:
+# fingerprints become <id>, both as parsed JSON and as JSON text inside a
+# string. A lowercase sha256: hex digest, a plain 64-hex checksum and prose
+# that names a key type are kept. The values are joined at run time, so this
+# file holds none of them whole.
 acct_piece='5b9e2c7d1f4a8036'
 sum_hex='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 sig_dash='-----'
 sig_word='SIGNATURE'
-python3 - "$keyed_shapes" "$acct_piece" "$sum_hex" "$sig_dash" "$sig_word" <<'PY'
+# 43 base64 characters, including + and /, built from pieces so this file
+# holds no fingerprint. The mark is uppercase; the lowercase digest below is
+# a different shape.
+fp_head='SHA'
+fp_tail='256:'
+fp_a='mV3kQ9xR'
+fp_b='2nL7pW4s'
+fp_c='T8yH6bJ1'
+fp_d='c5dF0gZ+'
+fp_e='/aUeIoY'
+fp_f='wNq3'
+fp_body="${fp_a}${fp_b}${fp_c}${fp_d}${fp_e}${fp_f}"
+fp="${fp_head}${fp_tail}${fp_body}"
+if [[ "${#fp_body}" -ne 43 ]]; then
+  echo "session export test: the fingerprint body is ${#fp_body} characters, not 43" >&2
+  exit 1
+fi
+python3 - "$keyed_shapes" "$acct_piece" "$sum_hex" "$sig_dash" "$sig_word" "$fp" <<'PY'
 import json
 import sys
 
-path, acct_piece, sum_hex, dash, word = sys.argv[1:]
+path, acct_piece, sum_hex, dash, word, fp = sys.argv[1:]
 acct = acct_piece * 4
 heads = (
     ("ed25519", "ssh-ed25519", "C3NzaC1lZDI1NTE5"),
@@ -502,6 +520,16 @@ for n, (label, kind, head) in enumerate(heads):
 # a backslash and an n right before the key type.
 nl_pub = "ssh-rsa" + " AAAA" + "B3NzaC1yc2E" + "Qm9Xv7Lr2Kp9Tz4Wn6Hb8Jd"
 rows.append({"case": "ssh_after_newline", "content": json.dumps({"stdout": "keys:\n" + nl_pub})})
+# ssh-keygen -l, git log --format=%GK, and the --show-signature wording.
+# The padded form keeps the optional trailing "=" inside the replacement.
+show = 'Good "git" signature for signer with ED25519 key ' + fp
+rows.append({"case": "fp_keygen", "content": "256 " + fp + " laptop (ED25519)"})
+rows.append({"case": "fp_padded", "content": "256 " + fp + "= laptop (ED25519)"})
+rows.append({"case": "fp_gk", "content": "abc1234 G " + fp})
+rows.append({"case": "fp_show_raw", "content": show})
+rows.append({"case": "fp_show_json", "content": json.dumps({"stdout": show})})
+rows.append({"case": "sha_digest", "content": "sha256:" + sum_hex})
+rows.append({"case": "plain_sum", "content": sum_hex})
 with open(path, "w", encoding="utf-8", newline="\n") as handle:
     for row in rows:
         handle.write(json.dumps(row, separators=(",", ":")) + "\n")
@@ -533,6 +561,13 @@ expected = {
     "sig_json": {"content": '{"stdout": "<id>\\nmiddle text\\n<id>"}'},
     "checksum": {"sha256": sum_hex, "content": sum_hex + "  gitleaks_8.30.1_linux_x64.tar.gz"},
     "prose": {"content": "Use an ssh-ed25519 key or an ssh-rsa key."},
+    "fp_keygen": {"content": "256 <id> laptop (ED25519)"},
+    "fp_padded": {"content": "256 <id> laptop (ED25519)"},
+    "fp_gk": {"content": "abc1234 G <id>"},
+    "fp_show_raw": {"content": 'Good "git" signature for signer with ED25519 key <id>'},
+    "fp_show_json": {"content": json.dumps({"stdout": 'Good "git" signature for signer with ED25519 key <id>'})},
+    "sha_digest": {"content": "sha256:" + sum_hex},
+    "plain_sum": {"content": sum_hex},
     "word_prefix": {"content": "the disk-image AAAAbbbbcccc flag"},
     "ssh_after_newline": {"content": '{"stdout": "keys:\\n<id>"}'},
 }
@@ -817,10 +852,11 @@ expect_redaction_hit "the spaced login id" "$login_spaced"
 expect_redaction_hit "the spaced escaped login id" "$login_esc_spaced"
 expect_redaction_hit "the agent path link" "$agent_link"
 
-# The scan fails on an account value, an SSH public key and an SSH signature
-# marker, raw and as JSON text inside a string. It passes the <id>
-# placeholder, a null account, a sha256 checksum and prose that names a key
-# type, or every clean export would fail. Values are joined at run time.
+# The scan fails on an account value, an SSH public key, an SSH signature
+# marker and an uppercase SHA256: fingerprint, raw and as JSON text inside a
+# string. It passes the <id> placeholder, a null account, a lowercase sha256:
+# hex digest, a plain 64-hex checksum and prose that names a key type, or
+# every clean export would fail. Values are joined at run time.
 expect_redaction_clean() {
   local label="$1"
   local contents="$2"
@@ -886,5 +922,16 @@ expect_redaction_hit "the signature block" "$(printf 'tree abc\ngpgsig %s\n %s\n
 expect_redaction_hit "the escaped signature block" "{${content_key}:${dq}${sig_begin}${bs}n${sig_line1}${bs}n${sig_line2}${bs}n${sig_end}${dq}}"
 expect_redaction_hit "a signature block cut after its start" "$(printf 'gpgsig %s\n %s\n' "$sig_begin" "$sig_line1")"
 expect_redaction_hit "a signature block cut before its end" "$(printf ' %s\n %s\n' "$sig_line2" "$sig_end")"
+
+# The same fingerprint shapes the export covers. A lowercase sha256: digest
+# and a plain 64-hex checksum must not be hits, or the checksum cases above
+# could not export.
+expect_redaction_hit "the ssh-keygen fingerprint" "256 ${fp} laptop (ED25519)"
+expect_redaction_hit "the padded ssh-keygen fingerprint" "256 ${fp}= laptop (ED25519)"
+expect_redaction_hit "the signing key fingerprint" "abc1234 G ${fp}"
+expect_redaction_hit "the show-signature line" "Good \"git\" signature for signer with ED25519 key ${fp}"
+expect_redaction_hit "the escaped show-signature line" "{${content_key}:${dq}Good ${bs}${dq}git${bs}${dq} signature for signer with ED25519 key ${fp}${dq}}"
+expect_redaction_clean "the lowercase sha256 digest" "sha256:${sum_hex}"
+expect_redaction_clean "the plain hex checksum" "${sum_hex}"
 echo "session export test: account and SSH scan ok"
 finished=1

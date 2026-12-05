@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Scan tracked files for home paths, emails, Cursor session ids, account ids,
-# account values, SSH public keys and signatures, and token-shaped strings.
+# account values, SSH public keys, signatures and fingerprints, and
+# token-shaped strings.
 # Prints file:line for each hit and never prints the match itself.
 # Cargo.lock is skipped. The only allow-listed content file is the synthetic
 # session fixture. Docs use /Users/<name> and example.com / example.org.
@@ -60,6 +61,15 @@ ssh_key_pattern='(^|[^A-Za-z0-9]|\\[nrt])(ssh|ecdsa|sk)-[A-Za-z0-9.@-]+[[:space:
 # Either marker of an SSH signature block. The export replaces a whole block,
 # so a marker left behind means a block it could not match, such as a cut one.
 ssh_sig_pattern="-----(BEGIN|END) SSH ${sig_word}-----"
+# An OpenSSH fingerprint: uppercase SHA256:, 43 base64 characters, and an
+# optional trailing "=". The mark is built from pieces so this file does not
+# contain a literal fingerprint. A lowercase sha256: hex digest is not this
+# shape. The mark starts a token, and the body must end, so a longer digest
+# is not a hit.
+fp_head='SHA'
+fp_tail='256:'
+fp_mark="${fp_head}${fp_tail}"
+ssh_fp_pattern='(^|[^A-Za-z0-9])'"${fp_mark}"'[A-Za-z0-9+/]{43}=?($|[^A-Za-z0-9+/=])'
 
 # Keep this list small. Docs are not skipped: their examples are written so the
 # patterns do not match. Only the synthetic fixture holds real-looking samples.
@@ -168,6 +178,7 @@ scan_file() {
   scan_pattern "$file" "$account_esc_pattern"
   scan_pattern "$file" "$ssh_key_pattern"
   scan_pattern "$file" "$ssh_sig_pattern"
+  scan_pattern "$file" "$ssh_fp_pattern"
   scan_emails "$file"
 }
 
