@@ -85,6 +85,9 @@ curl http://localhost:3000/health
 ```
 .
 ├── skills.json          # Skill graph (100 starter skills plus the Rust track)
+├── data/
+│   ├── skill_meta.json  # Minutes, hard and soft prerequisites, transfers
+│   └── goals.json       # Goal presets; the demo preset is first
 ├── src/
 │   ├── main.rs          # Axum server entry point
 │   ├── lib.rs           # Library root
@@ -121,7 +124,16 @@ The first 100 entries are the starter-kit graph, unchanged and in the original o
 | 2009 | Serde | Rust |
 | 2010 | Cargo and testing | Rust |
 
-The skill graph validates all parent references at startup.
+The skill graph validates all parent references at startup. `data/skill_meta.json` and `data/goals.json` are embedded with it. Startup rejects an unknown id, a hard-prerequisite cycle, or a lesson length outside 10–240 minutes, and the error does not name a file path. Skills with no curated row get a 60 minute lesson and no prerequisites or transfers.
+
+Goal presets, demo first:
+
+| Id | Name |
+|---|---|
+| `rust-backend` | TypeScript developer to Rust backend |
+| `rust-fundamentals` | Rust fundamentals |
+| `rust-async` | Async Rust |
+| `rust-web` | Rust web service |
 
 ## Development
 

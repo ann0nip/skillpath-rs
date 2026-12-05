@@ -3,7 +3,7 @@
 use anyhow::Context;
 use axum::{routing::get, Json, Router};
 use learning_path_service::config::{Config, LLM_API_KEY};
-use learning_path_service::SkillGraph;
+use learning_path_service::domain::Catalog;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -11,8 +11,8 @@ const ADDR: &str = "0.0.0.0:3000";
 
 #[derive(Clone)]
 struct AppState {
-    #[allow(dead_code)] // Will be used in future batches for domain operations
-    skill_graph: Arc<SkillGraph>,
+    #[allow(dead_code)] // The UI reads the catalog when the pages land.
+    catalog: Arc<Catalog>,
 }
 
 async fn health() -> Json<Value> {
@@ -33,17 +33,17 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("LLM not configured ({LLM_API_KEY} is not set), running on rules");
     }
 
-    // Load and validate skills.json at startup
-    let skill_graph =
-        SkillGraph::load_from_file("skills.json").context("failed to load skills.json")?;
-
+    // Embedded skills, metadata, and goals. A bad catalog stops startup
+    // with a message that names the rule, not a file path.
+    let catalog = Catalog::from_embedded().context("the skill catalog is invalid")?;
     tracing::info!(
-        "Loaded {} skills from skills.json",
-        skill_graph.all_skills().len()
+        skills = catalog.skill_count(),
+        goals = catalog.goals().len(),
+        "validated the skill catalog"
     );
 
     let state = AppState {
-        skill_graph: Arc::new(skill_graph),
+        catalog: Arc::new(catalog),
     };
 
     let app = Router::new()

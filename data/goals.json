@@ -1,0 +1,49 @@
+[
+  {
+    "id": "rust-backend",
+    "name": "TypeScript developer to Rust backend",
+    "required": [
+      {"skill_id": 2000, "level": "aware"},
+      {"skill_id": 2001, "level": "fluent"},
+      {"skill_id": 2002, "level": "fluent"},
+      {"skill_id": 2003, "level": "working"},
+      {"skill_id": 2004, "level": "working"},
+      {"skill_id": 2005, "level": "working"},
+      {"skill_id": 2006, "level": "working"},
+      {"skill_id": 2007, "level": "working"},
+      {"skill_id": 2008, "level": "working"},
+      {"skill_id": 2009, "level": "working"},
+      {"skill_id": 2010, "level": "working"}
+    ]
+  },
+  {
+    "id": "rust-fundamentals",
+    "name": "Rust fundamentals",
+    "required": [
+      {"skill_id": 2001, "level": "fluent"},
+      {"skill_id": 2002, "level": "fluent"},
+      {"skill_id": 2003, "level": "working"},
+      {"skill_id": 2004, "level": "working"},
+      {"skill_id": 2005, "level": "working"},
+      {"skill_id": 2010, "level": "working"}
+    ]
+  },
+  {
+    "id": "rust-async",
+    "name": "Async Rust",
+    "required": [
+      {"skill_id": 2006, "level": "fluent"},
+      {"skill_id": 2007, "level": "working"}
+    ]
+  },
+  {
+    "id": "rust-web",
+    "name": "Rust web service",
+    "required": [
+      {"skill_id": 2008, "level": "fluent"},
+      {"skill_id": 2009, "level": "working"},
+      {"skill_id": 2007, "level": "working"},
+      {"skill_id": 2010, "level": "working"}
+    ]
+  }
+]
