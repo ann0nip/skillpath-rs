@@ -38,7 +38,7 @@ The first command should list the commits for that decision. The second should s
 | Stack you built in | Rust |
 | Interface (API, CLI, UI, other) | Web UI (axum + askama + htmx) |
 | Coding agent(s) and model(s) | Cursor cloud agent (implementation); Claude Code (design and code review) |
-| LLM used in the agent feature | OpenAI-compatible client: xAI for the demo, local Ollama for manual testing, mock in tests |
+| LLM used in the agent feature | OpenAI-compatible client: xAI for the demo, mock in tests. Ollama dropped. |
 | Extensions built, if any | None |
 
 ## Decisions
@@ -110,6 +110,20 @@ The first command should list the commits for that decision. The second should s
 - **Agent's role:** The developer asked for these guards. The agent wrote the scripts, the workflow, the hook, and the export.
 - **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`, `597ff38`, `4d7c877`, `a126cf9`, `7731f6a`, `55a989d`, `3794a51`, `7d585b1`, `b2e3692`, `93012db`, `48afe24`, `8ff7e25`, `39bcadd`, `89b6850`, `1cb02a1`, `b4ea8e5`, `27887b4`, `6420f62`, `08d8e0e`, `f15a260`, `66f2aef`, `4991661`, `bdda7d1`, `bab7630`, `e00a3be`, `983e726`
 - **Looking back:** The first backfill dry run found an account hash and an SSH signing key that no rule covered; 27887b4 and 6420f62 added rules.
+
+---
+
+### D7. LLM stack, hand-rolled, xAI only
+
+- **When:** day 2
+- **Area:** LLM integration
+- **Context:** The advisor has to fail soft. v2.1 fixed async-trait and hand-rolled decorators; Ollama was still in the plan, and a rejected key was not its own case.
+- **Options considered:** tower middleware; generics with no trait object; async-trait plus Arc<dyn Llm>. Ollama beside xAI, or xAI only.
+- **Choice:** #[async_trait] trait Llm: Send + Sync, decorators generic over the inner client. No key builds no client ("LLM not configured, running on rules"). HTTP 401/403 is not retried and calls stop until restart or the chaos reset ("LLM key rejected, running on rules"). The provider body is never logged. xAI only; Ollama is dropped. The client stays OpenAI-compatible.
+- **Why:** The decorators stay small and testable with a mock, and async-trait is what lets AppState hold Arc<dyn Llm>. A missing or rejected key must not panic. One provider keeps the demo on the same path as the client.
+- **Agent's role:** The brief fixed the decision. The agent wrote the stack and the mock tests. The developer makes the one real xAI call before merge.
+- **Commits:**
+- **Looking back:** Too early to assess.
 
 ## Anything else
 

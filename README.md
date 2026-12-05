@@ -39,17 +39,33 @@ cargo run
 
 Every setting is an environment variable, read once at startup in `src/config.rs`. An unset or blank variable uses its default, and a bad value stops startup with a message that names the variable. The app does not load `.env` by itself: copy `.env.example` to `.env`, fill it in, and run `set -a; . ./.env; set +a; cargo run`.
 
-The LLM client arrives in a later step. For now the LLM variables are read and checked, and startup logs whether a key is set.
+The LLM stack lives in `src/llm/`. The pages do not call it yet. With no key, no client is built and the status is "LLM not configured, running on rules". An HTTP 401 or 403 is not retried; later calls stop until the process restarts or `LLM_CHAOS` is changed, and the status is "LLM key rejected, running on rules". The provider's error body is never logged or shown. JSON mode is sent when configured, and replies are parsed either way. Startup still logs whether a key is set.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `LLM_API_KEY` | none | Key for the LLM provider. Without it the app runs on rules only and says so. It is never logged. |
+| `LLM_API_KEY` | none | Key for the LLM provider. Without it no client is built and the status is "LLM not configured, running on rules". It is never logged. |
 | `LLM_BASE_URL` | `https://api.x.ai/v1` | Base URL of an OpenAI-compatible chat completions API. |
 | `LLM_MODEL` | `grok-4.20-0309-non-reasoning` | Model id sent with each request. A dated xAI release, so the model does not change under the app. |
 | `LLM_TIMEOUT_MS` | `8000` | Time limit for one LLM attempt, in milliseconds. |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature, from 0 to 2. 0 keeps answers as repeatable as the provider allows. |
 | `LLM_JSON_MODE` | `json_object` | How the request asks for JSON: `none`, `json_object` or `json_schema`. Replies are parsed and checked either way. |
+| `LLM_RETRIES` | `1` | Extra attempts after a timeout, an HTTP 429 or an HTTP 5xx. Other failures are not retried. |
+| `LLM_BREAKER_THRESHOLD` | `2` | Consecutive transport failures (timeout, connection error, HTTP 5xx) before calls stop. An HTTP 429 is retried and does not count. |
+| `LLM_BREAKER_COOLDOWN_S` | `30` | Seconds the breaker stays open. The next call is one trial. |
+| `LLM_CHAOS` | `ok` | Initial fault injection: `ok`, `timeout`, `error`, `garbage`, `bad_ids`, `slow` or `unauthorized`. Shared runtime state. Changing it resets the breaker and a rejected key. |
 | `SKILLPATH_BLOCK_MINUTES` | `20` | The longest study block, in minutes. A longer step is split into parts. |
+
+## LLM failure tests
+
+| Failure | What happens | Test |
+|---|---|---|
+| Timeout | One retry, then the rules fallback | `llm_timeout_falls_back` |
+| HTTP 5xx or 429 | One retry, then the rules fallback | `llm_server_error_retries_then_falls_back` |
+| Connection refused | Rules fallback, and the breaker counts it | `llm_unreachable_falls_back` |
+| Reply is not JSON | One repair, then the rules fallback | `llm_garbage_repairs_then_falls_back` |
+| Breaker open | Rules fallback, and the provider is not called | `breaker_open_skips_llm` |
+| No API key | No client is built. Status: "LLM not configured, running on rules" | `llm_not_configured_runs_on_rules` |
+| HTTP 401 or 403 | No retry. Later calls stop until restart or a chaos change. Status: "LLM key rejected, running on rules" | `llm_key_rejected_falls_back` |
 
 ## Verification
 
@@ -90,7 +106,7 @@ curl http://localhost:3000/health
 │   ├── lib.rs           # Library root
 │   ├── config.rs        # Environment variables, read once at startup
 │   ├── domain/          # Deterministic planning core (empty for now)
-│   ├── llm/             # LLM advisor (empty for now)
+│   ├── llm/             # LLM advisor: client, decorators, parser, agent loop
 │   ├── error.rs         # Error types (thiserror)
 │   └── skill_graph.rs   # Skill graph with validation & tests
 ├── docs/                # Challenge docs from starter kit
