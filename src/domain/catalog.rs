@@ -88,7 +88,7 @@ impl Catalog {
     }
 
     pub fn goal(&self, id: &str) -> Option<&Goal> {
-        self.goals.iter().find(|goal| goal.id == id)
+        self.goals.iter().find(|goal| goal.id.as_str() == id)
     }
 
     /// Hard prerequisites only. Soft prerequisites do not order a plan.
@@ -249,7 +249,7 @@ fn check_transfers(
 fn check_goals(goals: &[Goal], skills: &BTreeMap<SkillId, SkillNode>) -> Result<(), CatalogError> {
     let mut seen = BTreeSet::new();
     for goal in goals {
-        if goal.id.trim().is_empty() {
+        if goal.id.as_str().trim().is_empty() {
             return Err(CatalogError::EmptyGoalId);
         }
         if !seen.insert(goal.id.clone()) {
@@ -386,7 +386,7 @@ fn materialize(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::types::{PrereqKind, Strength};
+    use crate::domain::types::{GoalId, PrereqKind, Strength};
 
     fn skill_json(entries: &[(u32, &str, Option<u32>)]) -> String {
         let body: Vec<String> = entries
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(
             unknown_goal,
             CatalogError::UnknownGoalSkill {
-                goal: "g".to_string(),
+                goal: GoalId::new("g"),
                 skill: SkillId(9),
             }
         );

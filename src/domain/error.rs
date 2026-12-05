@@ -1,6 +1,6 @@
 //! Failures from catalog validation and planning. Messages never include a path.
 
-use super::types::{RevisionId, SkillId};
+use super::types::{GoalId, RevisionId, SkillId};
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -65,19 +65,19 @@ pub enum CatalogError {
     EmptyGoalId,
 
     #[error("duplicate goal {0}")]
-    DuplicateGoal(String),
+    DuplicateGoal(GoalId),
 
     #[error("goal {0} has an empty name")]
-    EmptyGoalName(String),
+    EmptyGoalName(GoalId),
 
     #[error("goal {0} requires no skills")]
-    EmptyGoal(String),
+    EmptyGoal(GoalId),
 
     #[error("goal {goal} requires unknown skill {skill}")]
-    UnknownGoalSkill { goal: String, skill: SkillId },
+    UnknownGoalSkill { goal: GoalId, skill: SkillId },
 
     #[error("goal {goal} requires skill {skill} more than once")]
-    DuplicateGoalSkill { goal: String, skill: SkillId },
+    DuplicateGoalSkill { goal: GoalId, skill: SkillId },
 
     #[error("skill {0} is reachable from a goal but has no curated metadata")]
     Uncurated(SkillId),

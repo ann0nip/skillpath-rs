@@ -24,6 +24,6 @@ pub use revision::{
     revision_diff, Clock, FixedClock, PlanRevision, RevisionLog, SystemClock,
 };
 pub use types::{
-    Action, Availability, Goal, GoalSkill, Level, Origin, Prereq, PrereqKind, Profile,
+    Action, Availability, Goal, GoalId, GoalSkill, Level, Origin, Prereq, PrereqKind, Profile,
     ProfileSkill, RevisionId, RevisionSource, SkillId, SkillMeta, Strength, Transfer,
 };

@@ -5,7 +5,7 @@ use super::diff::{diff, PlanDiff};
 use super::error::PlanError;
 use super::gap::{force_skills, skills_to_plan};
 use super::plan::{finalize, next_study_day_after, plan, Plan};
-use super::types::{Goal, Profile, RevisionId, RevisionSource, SkillId};
+use super::types::{Goal, GoalId, Profile, RevisionId, RevisionSource, SkillId};
 use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +93,7 @@ pub struct PlanRevision {
     pub id: RevisionId,
     pub parent: Option<RevisionId>,
     pub source: RevisionSource,
+    pub goal_id: GoalId,
     pub created_at: DateTime<Utc>,
     pub plan: Plan,
 }
@@ -156,6 +157,7 @@ pub fn initial_revision(
         id: RevisionId(1),
         parent: None,
         source: RevisionSource::Initial,
+        goal_id: goal.id.clone(),
         created_at: clock.now(),
         plan,
     })
@@ -193,7 +195,13 @@ pub fn complete_block(
     step.done_blocks = part;
     let anchor = schedule_from(current.plan.anchor, clock);
     let plan = finalize(steps, anchor, &profile.availability)?;
-    Ok(child(current, RevisionSource::UserEdit, plan, clock))
+    Ok(child(
+        current,
+        RevisionSource::UserEdit,
+        current.goal_id.clone(),
+        plan,
+        clock,
+    ))
 }
 
 /// Marks one step done. The step stays in the plan, and the ETA uses what is left.
@@ -213,7 +221,13 @@ pub fn complete_step(
     step.done_blocks = u16::try_from(step.blocks.len()).unwrap_or(u16::MAX);
     let anchor = schedule_from(current.plan.anchor, clock);
     let plan = finalize(steps, anchor, &profile.availability)?;
-    Ok(child(current, RevisionSource::UserEdit, plan, clock))
+    Ok(child(
+        current,
+        RevisionSource::UserEdit,
+        current.goal_id.clone(),
+        plan,
+        clock,
+    ))
 }
 
 /// The first day the schedule may still use: the later of the stored anchor and today.
@@ -238,7 +252,13 @@ pub fn replan_missed_day(
     let base = schedule_from(current.plan.anchor, clock);
     let anchor = next_study_day_after(base, profile.availability.days_per_week)?;
     let plan = finalize(current.plan.steps.clone(), anchor, &profile.availability)?;
-    Ok(child(current, RevisionSource::Replan, plan, clock))
+    Ok(child(
+        current,
+        RevisionSource::Replan,
+        current.goal_id.clone(),
+        plan,
+        clock,
+    ))
 }
 
 /// Rebuilds the path for a new goal. A step with any finished blocks keeps
@@ -276,7 +296,13 @@ pub fn replan_goal(
         }
     }
     let plan = finalize(planned.steps, anchor, &profile.availability)?;
-    Ok(child(current, RevisionSource::Replan, plan, clock))
+    Ok(child(
+        current,
+        RevisionSource::Replan,
+        goal.id.clone(),
+        plan,
+        clock,
+    ))
 }
 
 /// The diff a re-plan shows. Convenience for callers that hold revisions.
@@ -287,6 +313,7 @@ pub fn revision_diff(before: &PlanRevision, after: &PlanRevision) -> PlanDiff {
 fn child(
     current: &PlanRevision,
     source: RevisionSource,
+    goal_id: GoalId,
     plan: Plan,
     clock: &dyn Clock,
 ) -> PlanRevision {
@@ -294,6 +321,7 @@ fn child(
         id: RevisionId(current.id.0.saturating_add(1)),
         parent: Some(current.id),
         source,
+        goal_id,
         created_at: clock.now(),
         plan,
     }
@@ -342,12 +370,84 @@ mod tests {
             availability: Availability {
                 minutes_per_day: 40,
                 days_per_week: days,
+                target_date: None,
             },
+            goal_id: GoalId::new("web"),
         };
         let goal = catalog.goal("web").expect("web").clone();
         let block = NonZeroU16::new(20).expect("block");
         let revision = initial_revision(&profile, &goal, &catalog, block, clock).expect("plan");
         (catalog, profile, revision)
+    }
+
+    #[test]
+    fn a_revision_records_its_goal() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (catalog, profile, revision) = web_plan(&clock, 7);
+        assert_eq!(revision.goal_id.as_str(), "web");
+        assert_eq!(profile.goal_id.as_str(), "web");
+
+        let missed = replan_missed_day(&revision, &profile, &clock).expect("missed");
+        assert_eq!(missed.goal_id.as_str(), "web");
+
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed =
+            replan_goal(&revision, &profile, &tool, &catalog, block, &clock).expect("goal");
+        assert_eq!(changed.goal_id.as_str(), "tool");
+    }
+
+    #[test]
+    fn a_target_date_does_not_change_a_missed_day() {
+        let friday = FixedClock::on(date(2026, 12, 11));
+        let catalog = catalog();
+        let profile = Profile {
+            skills: Vec::new(),
+            availability: Availability {
+                minutes_per_day: 60,
+                days_per_week: 5,
+                target_date: None,
+            },
+            goal_id: GoalId::new("tool"),
+        };
+        let goal = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let revision = initial_revision(&profile, &goal, &catalog, block, &friday).expect("plan");
+        let without = replan_missed_day(&revision, &profile, &friday).expect("push");
+
+        let mut dated = profile.clone();
+        dated.availability.target_date = Some(date(2026, 12, 18));
+        let with_date = replan_missed_day(&revision, &dated, &friday).expect("push");
+        assert_eq!(with_date.plan.anchor, without.plan.anchor);
+        assert_eq!(with_date.plan.eta, without.plan.eta);
+        assert_eq!(with_date.plan.steps, without.plan.steps);
+        assert_eq!(dated.availability.target_date, Some(date(2026, 12, 18)));
+    }
+
+    #[test]
+    fn a_profile_skill_keeps_years_and_origin() {
+        use crate::domain::types::{Level, Origin, ProfileSkill};
+        let skill = ProfileSkill {
+            skill_id: SkillId(26),
+            level: Level::Working,
+            years: Some(4),
+            origin: Origin::User,
+        };
+        let profile = Profile {
+            skills: vec![skill.clone()],
+            availability: Availability {
+                minutes_per_day: 30,
+                days_per_week: 3,
+                target_date: Some(date(2026, 12, 31)),
+            },
+            goal_id: GoalId::new("rust-backend"),
+        };
+        let json = serde_json::to_string(&profile).expect("serialize");
+        let back: Profile = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, profile);
+        assert_eq!(back.skills[0].years, Some(4));
+        assert_eq!(back.skills[0].origin, Origin::User);
+        assert_eq!(back.goal_id.as_str(), "rust-backend");
     }
 
     #[test]
@@ -360,7 +460,9 @@ mod tests {
             availability: Availability {
                 minutes_per_day: 60,
                 days_per_week: 5,
+                target_date: None,
             },
+            goal_id: GoalId::new("tool"),
         };
         let goal = catalog.goal("tool").expect("tool").clone();
         let block = NonZeroU16::new(20).expect("block");
@@ -669,7 +771,9 @@ mod tests {
             availability: Availability {
                 minutes_per_day: 60,
                 days_per_week: 5,
+                target_date: None,
             },
+            goal_id: GoalId::new("long"),
         };
         let goal = catalog.goal("long").expect("long").clone();
         let block = NonZeroU16::new(20).expect("block");

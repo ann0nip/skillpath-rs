@@ -172,7 +172,7 @@ fn index_delta(new_index: usize, old_index: usize) -> i32 {
 mod tests {
     use super::*;
     use crate::domain::plan::{Block, Plan, Step};
-    use crate::domain::types::Action;
+    use crate::domain::types::{Action, Origin};
     use chrono::NaiveDate;
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
@@ -191,6 +191,7 @@ mod tests {
                 minutes,
             }],
             done_blocks: 0,
+            origin: Origin::Rules,
         }
     }
 

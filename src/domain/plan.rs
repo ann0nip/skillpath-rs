@@ -3,7 +3,7 @@
 use super::catalog::Catalog;
 use super::error::PlanError;
 use super::gap::{Gap, GapItem};
-use super::types::{Action, Availability, Level, Profile, SkillId, SkillMeta, Strength};
+use super::types::{Action, Availability, Level, Origin, Profile, SkillId, SkillMeta, Strength};
 use chrono::{Datelike, NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +45,8 @@ pub struct Step {
     pub blocks: Vec<Block>,
     /// Leading blocks that are finished. The next block to study is `done_blocks + 1`.
     pub done_blocks: u16,
+    /// Planned steps are [`Origin::Rules`]. A later advisor can mark its own.
+    pub origin: Origin,
 }
 
 impl Step {
@@ -198,6 +200,7 @@ pub fn plan(
             minutes,
             blocks: blocks(minutes, block_minutes),
             done_blocks: 0,
+            origin: Origin::Rules,
         });
     }
     finalize(steps, anchor, &profile.availability)
@@ -443,7 +446,7 @@ mod tests {
     use crate::config::Config;
     use crate::domain::catalog::Catalog;
     use crate::domain::gap::skills_to_plan;
-    use crate::domain::types::{Availability, Goal, Origin, Profile, ProfileSkill};
+    use crate::domain::types::{Availability, Goal, GoalId, Origin, Profile, ProfileSkill};
     use chrono::Weekday;
     use std::collections::HashMap;
 
@@ -465,7 +468,9 @@ mod tests {
             availability: Availability {
                 minutes_per_day: minutes,
                 days_per_week: days,
+                target_date: None,
             },
+            goal_id: GoalId::new("g"),
         }
     }
 
@@ -727,6 +732,20 @@ mod tests {
     }
 
     #[test]
+    fn planned_steps_come_from_the_rules() {
+        let (_, plan) = planned(
+            r#"[{"id":1,"name":"A","parent_id":null}]"#,
+            r#"[{"id":1,"minutes":30,"requires":[],"transfers_from":[]}]"#,
+            r#"[{"id":"g","name":"G","required":[{"skill_id":1,"level":"working"}]}]"#,
+            "g",
+            &profile(&[], 60, 5),
+            20,
+            date(2026, 12, 7),
+        );
+        assert!(plan.steps.iter().all(|step| step.origin == Origin::Rules));
+    }
+
+    #[test]
     fn next_block_skips_skip_steps() {
         let (_, plan) = planned(
             r#"[
@@ -963,11 +982,13 @@ mod tests {
         let err = planned_err(Availability {
             minutes_per_day: 0,
             days_per_week: 5,
+            target_date: None,
         });
         assert_eq!(err, PlanError::NoDailyMinutes);
         let err = planned_err(Availability {
             minutes_per_day: 30,
             days_per_week: 0,
+            target_date: Some(date(2026, 12, 20)),
         });
         assert_eq!(err, PlanError::BadDaysPerWeek);
     }
@@ -982,6 +1003,7 @@ mod tests {
         let learner = Profile {
             skills: Vec::new(),
             availability,
+            goal_id: GoalId::new("g"),
         };
         let goal = catalog.goal("g").expect("goal");
         let gap = skills_to_plan(&learner, goal, &catalog).expect("gap");

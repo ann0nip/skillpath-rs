@@ -1,5 +1,6 @@
 //! Identifiers and the enums the planner shares.
 
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -12,6 +13,39 @@ pub struct SkillId(pub u32);
 impl fmt::Display for SkillId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
+    }
+}
+
+/// A goal preset id from the goals document.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GoalId(String);
+
+impl GoalId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for GoalId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<str> for GoalId {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for GoalId {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
     }
 }
 
@@ -122,7 +156,7 @@ pub struct GoalSkill {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Goal {
-    pub id: String,
+    pub id: GoalId,
     pub name: String,
     pub required: Vec<GoalSkill>,
 }
@@ -142,12 +176,15 @@ pub struct Availability {
     /// How many days of each Monday-first week are study days.
     /// 5 is Monday through Friday. 7 is every day. 1 is Monday only.
     pub days_per_week: u8,
+    /// Collected and shown. It does not change the missed-day schedule.
+    pub target_date: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub skills: Vec<ProfileSkill>,
     pub availability: Availability,
+    pub goal_id: GoalId,
 }
 
 impl Profile {
