@@ -398,23 +398,32 @@ PY
   write_cut "$case_input" "key-${lw1}${lw2}${lw3}" 16
   expect_default_match "a prefixed token cut 12 characters after its hyphen" "$case_input" "${flag_a}\",\"key-${lw1}${lw2:0:4}"
   expect_repo_hit "a prefixed token cut 12 characters after its hyphen" "$case_input"
-  # A later piece holds at most 12 letters or 8 digits. A longer one is a hit.
+  # The first piece holds at most 12 letters, and a later piece at most 12
+  # letters or 8 digits. One more than each limit is a hit, so raising any limit
+  # at all fails this test.
   lt1='zqvkxmwr'
   lt2='tnhbjpsy'
   lt3='dlgcfoue'
-  write_cut "$case_input" "key-7-${lt1}${lt2}${lt3}" 22
-  expect_default_match "a later piece of 16 letters" "$case_input" "${flag_a}\",\"key-7-${lt1}${lt2}"
-  expect_repo_hit "a later piece of 16 letters" "$case_input"
   dg1='82736451'
   dg2='90516342'
-  write_cut "$case_input" "key-${dg1}${dg2}" 17
-  expect_default_match "a later piece of 13 digits" "$case_input" "${flag_a}\",\"key-${dg1}${dg2:0:5}"
-  expect_repo_hit "a later piece of 13 digits" "$case_input"
-  # Later pieces are lowercase, like the first one.
+  write_cut "$case_input" "${lt1}${lt2:0:5}-${dg1}${dg2}" 22
+  expect_default_match "a first piece of 13 letters" "$case_input" "${flag_a}\",\"${lt1}${lt2:0:5}-${dg1}"
+  expect_repo_hit "a first piece of 13 letters" "$case_input"
+  write_cut "$case_input" "key-7-${lt1}${lt2}${lt3}" 19
+  expect_default_match "a later piece of 13 letters" "$case_input" "${flag_a}\",\"key-7-${lt1}${lt2:0:5}"
+  expect_repo_hit "a later piece of 13 letters" "$case_input"
+  write_cut "$case_input" "key-${dg1}${dg2}" 13
+  expect_default_match "a later piece of 9 digits" "$case_input" "${flag_a}\",\"key-${dg1}${dg2:0:1}"
+  expect_repo_hit "a later piece of 9 digits" "$case_input"
+  # Later pieces are lowercase, like the first one, including the one letter
+  # allowed after digits.
   uc1='QvKxMwZr'
   write_cut "$case_input" "key-${uc1}-20250719" 17
   expect_default_match "an uppercase later piece" "$case_input" "${flag_a}\",\"key-${uc1}-2025"
   expect_repo_hit "an uppercase later piece" "$case_input"
+  write_cut "$case_input" "key-${dg1}Q-${lt1}" 13
+  expect_default_match "an uppercase letter after digits" "$case_input" "${flag_a}\",\"key-${dg1}Q"
+  expect_repo_hit "an uppercase letter after digits" "$case_input"
   # With a closing quote the first regex applies. It must not pass a mixed-case
   # value, even one that ends in a date, or a lowercase hex value that does not
   # end in a date.
