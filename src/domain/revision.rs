@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn a_revision_round_trips_through_json() {
         let clock = FixedClock::on(date(2026, 12, 7));
-        let (_, profile, revision) = web_plan(&clock, 5);
+        let (catalog, profile, revision) = web_plan(&clock, 5);
         let json = serde_json::to_string(&revision).expect("serialize revision");
         let back: PlanRevision = serde_json::from_str(&json).expect("deserialize revision");
         assert_eq!(back, revision);
@@ -601,7 +601,15 @@ mod tests {
             serde_json::from_str(&profile_json).expect("deserialize profile");
         assert_eq!(profile_back, profile);
 
-        let delta = revision_diff(&revision, &revision);
+        let done = complete_step(&revision, SkillId(1), &profile, &clock).expect("done");
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed = replan_goal(&done, &profile, &tool, &catalog, block, &clock).expect("goal");
+        let delta = revision_diff(&done, &changed);
+        assert!(
+            !delta.changes.is_empty(),
+            "the round-trip has to cover a real change"
+        );
         let diff_json = serde_json::to_string(&delta).expect("serialize diff");
         let diff_back: PlanDiff = serde_json::from_str(&diff_json).expect("deserialize diff");
         assert_eq!(diff_back, delta);
