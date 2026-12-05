@@ -212,8 +212,10 @@ def ms_to_utc_date(ms):
 
 def walk(value, key=None):
     # Parsed values only. JSON text inside a string is not walked.
+    # A date string counts only under a timestamp key, so command output
+    # that starts with an ISO date does not set the file name.
     if isinstance(value, str):
-        if timestamp_re.match(value):
+        if key == "timestamp" and timestamp_re.match(value):
             consider(value[:10])
         return
     # bool is a subclass of int. A flag is not a millisecond timestamp.

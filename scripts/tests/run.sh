@@ -215,6 +215,7 @@ expect_named_export '{"started_at_ms":1764547199000}' 5 '2025-11-30_batch-5_curs
 expect_named_export '{"started_at_ms":1764547200000}' 6 '2025-12-01_batch-6_cursor.jsonl'
 expect_named_export '{"outer":{"started_at_ms":1764547199000},"note":"{\"timestamp\":\"2020-01-01T00:00:00Z\"}","timestamp":"2026-12-05T00:00:00Z"}' 11 '2025-11-30_batch-11_cursor.jsonl'
 expect_named_export '{"started_at_ms":true,"timestamp":"2026-12-05T00:00:00Z"}' 12 '2026-12-05_batch-12_cursor.jsonl'
+expect_named_export '{"timestamp":"2026-12-05T00:00:01.000Z","toolUseResult":{"stdout":"2026-11-20T10:00:00Z","timestamp":"2026-12-05T12:00:00.000Z"}}' 13 '2026-12-05_batch-13_cursor.jsonl'
 expect_named_export '{"timestamp":"2026-12-04T23:59:59.000Z"}' 8 '2026-12-01_batch-8_cursor.jsonl' '2026-12-01'
 
 encoded=$(printf '%s' "$repo_root" | sed 's/[^A-Za-z0-9]/-/g')
