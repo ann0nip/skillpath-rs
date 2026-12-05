@@ -30,6 +30,13 @@ cut_report=$(mktemp)
 case_input=$(mktemp)
 trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir"' EXIT
 
+# The export is built in var/ and moved out only after every check passes. A
+# failed export must leave no temp file there either.
+export_temps() {
+  find var -maxdepth 1 -name '.export.*' | wc -l | tr -d ' '
+}
+temps_before=$(export_temps)
+
 users_prefix='/Users/'
 home_prefix='/home/'
 fake='fakeuser'
@@ -233,6 +240,10 @@ if [[ -n "$(find "$fail_dir" -mindepth 1 -print)" ]]; then
   exit 1
 fi
 rm -rf "$fail_dir"
+if [[ "$(export_temps)" != "$temps_before" ]]; then
+  echo "session export test: a failed export left a temp file in var/" >&2
+  exit 1
+fi
 PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir" --allow-no-gitleaks >/dev/null
 
 # A session with nothing to redact must exit 0 and print a zero count.
@@ -282,7 +293,8 @@ if command -v gitleaks >/dev/null 2>&1; then
     exit 1
   fi
   # The redaction scan passes first, so the exit comes from gitleaks.
-  if [[ "$keyed_log" != *"redaction scan: ok"* || -n "$(find "$keyed_dir" -mindepth 1 -print)" ]]; then
+  if [[ "$keyed_log" != *"redaction scan: ok"* || -n "$(find "$keyed_dir" -mindepth 1 -print)" \
+    || "$(export_temps)" != "$temps_before" ]]; then
     echo "session export test: the fake key did not fail at gitleaks, or a file was left behind" >&2
     printf '%s\n' "$keyed_log" >&2
     exit 1

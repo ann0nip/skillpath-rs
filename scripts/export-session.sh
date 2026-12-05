@@ -83,8 +83,11 @@ fi
 
 day=$(date -u +%Y-%m-%d)
 mkdir -p "$out_dir"
-# The final name is chosen only after the checks pass, so a failure leaves nothing.
-out=$(mktemp "${out_dir}/.export.XXXXXX")
+# The export is built in var/, which is gitignored, and moved into the output
+# folder only after every check passes. A failed export leaves nothing, and an
+# export killed before the trap runs leaves its temp file in var/ only.
+mkdir -p var
+out=$(mktemp "var/.export.XXXXXX")
 trap 'rm -f "$out"' EXIT
 
 account_name=$(id -un)
