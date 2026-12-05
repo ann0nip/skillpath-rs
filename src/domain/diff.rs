@@ -2,10 +2,11 @@
 
 use super::plan::Plan;
 use super::types::{Action, SkillId};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One change, in plan terms rather than as text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StepChange {
     Added {
         skill_id: SkillId,
@@ -27,7 +28,7 @@ pub enum StepChange {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanDiff {
     pub changes: Vec<StepChange>,
     /// New total minus old total, in minutes.

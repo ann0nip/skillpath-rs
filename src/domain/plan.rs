@@ -5,6 +5,7 @@ use super::error::PlanError;
 use super::gap::{Gap, GapItem};
 use super::types::{Action, Availability, Level, Profile, SkillId, SkillMeta, Strength};
 use chrono::{Datelike, NaiveDate, TimeDelta};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
 
@@ -22,7 +23,7 @@ pub const SKIP_MINUTES: u16 = 0;
 pub const DURATION_ROUND_MINUTES: u16 = 5;
 
 /// One slice of a step. `label` is "Part 1/3" and so on.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Block {
     pub part: u16,
     pub parts: u16,
@@ -35,7 +36,7 @@ impl Block {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub skill_id: SkillId,
     pub action: Action,
@@ -45,7 +46,7 @@ pub struct Step {
     pub done: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub steps: Vec<Step>,
     pub total_minutes: u32,

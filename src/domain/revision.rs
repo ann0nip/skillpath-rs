@@ -7,6 +7,7 @@ use super::gap::{force_skills, skills_to_plan};
 use super::plan::{finalize, next_study_day_after, plan, Plan};
 use super::types::{Goal, Profile, RevisionId, RevisionSource, SkillId};
 use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -80,7 +81,7 @@ impl Clock for FixedClock {
 }
 
 /// One stored plan. Revisions are never edited in place.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanRevision {
     pub id: RevisionId,
     pub parent: Option<RevisionId>,
@@ -259,7 +260,7 @@ fn child(
 mod tests {
     use super::*;
     use crate::domain::catalog::Catalog;
-    use crate::domain::diff::StepChange;
+    use crate::domain::diff::{PlanDiff, StepChange};
     use crate::domain::plan::study_days_missed;
     use crate::domain::types::{Action, Availability};
     use chrono::{Datelike, Local, TimeDelta, TimeZone, Utc, Weekday};
@@ -557,6 +558,25 @@ mod tests {
         // Days strictly between Dec 5 and the local date. UTC would count two.
         let missed = study_days_missed(date(2026, 12, 5), clock.today(), 7).expect("count");
         assert_eq!(missed, 1);
+    }
+
+    #[test]
+    fn a_revision_round_trips_through_json() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = web_plan(&clock, 5);
+        let json = serde_json::to_string(&revision).expect("serialize revision");
+        let back: PlanRevision = serde_json::from_str(&json).expect("deserialize revision");
+        assert_eq!(back, revision);
+
+        let profile_json = serde_json::to_string(&profile).expect("serialize profile");
+        let profile_back: Profile =
+            serde_json::from_str(&profile_json).expect("deserialize profile");
+        assert_eq!(profile_back, profile);
+
+        let delta = revision_diff(&revision, &revision);
+        let diff_json = serde_json::to_string(&delta).expect("serialize diff");
+        let diff_back: PlanDiff = serde_json::from_str(&diff_json).expect("deserialize diff");
+        assert_eq!(diff_back, delta);
     }
 
     #[test]

@@ -127,7 +127,7 @@ pub struct Goal {
     pub required: Vec<GoalSkill>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileSkill {
     pub skill_id: SkillId,
     pub level: Level,
@@ -136,7 +136,7 @@ pub struct ProfileSkill {
     pub origin: Origin,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Availability {
     pub minutes_per_day: u16,
     /// How many days of each Monday-first week are study days.
@@ -144,7 +144,7 @@ pub struct Availability {
     pub days_per_week: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub skills: Vec<ProfileSkill>,
     pub availability: Availability,
