@@ -126,3 +126,4 @@ Permanent history slips, left as committed:
 - Review-fix commits `32b8ef9` through `85fc26d` (10 commits) change D5's guards and carry no `Decision: D5` trailer. An earlier line about this was added in `fb1a264` and removed in `48acb8a`.
 - In some commits the `Decision:` trailer is followed by a platform-added `Co-authored-by` line, so it is not the last line; the anchored grep (`Decision: Dn$`) still finds them all.
 - `597ff38` and `2fe92a4` carry `Agent: claude-code` instead of `Agent: Claude Code`, a slip in the brief; not amended.
+- Correction to the trailer line added in `814e055`: in most `Decision:` commits the next line is `Agent:`, as AGENTS.md asks, and a platform-added `Co-authored-by` line may come after it. Only the batch 1 commits, which have no `Agent:` trailer, have `Co-authored-by` right after `Decision:`.
