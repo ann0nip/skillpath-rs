@@ -249,6 +249,9 @@ pub fn replan_missed_day(
     profile: &Profile,
     clock: &dyn Clock,
 ) -> Result<PlanRevision, PlanError> {
+    if current.plan.anchor > clock.today() {
+        return Err(PlanError::PlanStartsAfterToday);
+    }
     let base = schedule_from(current.plan.anchor, clock);
     let anchor = next_study_day_after(base, profile.availability.days_per_week)?;
     let plan = finalize(current.plan.steps.clone(), anchor, &profile.availability)?;
@@ -448,6 +451,19 @@ mod tests {
         assert_eq!(back.skills[0].years, Some(4));
         assert_eq!(back.skills[0].origin, Origin::User);
         assert_eq!(back.goal_id.as_str(), "rust-backend");
+    }
+
+    #[test]
+    fn cant_today_twice_on_the_same_day_pushes_once() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, profile, revision) = web_plan(&clock, 7);
+        assert_eq!(revision.plan.anchor, clock.today());
+        let once = replan_missed_day(&revision, &profile, &clock).expect("first push");
+        assert_eq!(once.plan.anchor, date(2026, 12, 8));
+        let err = replan_missed_day(&once, &profile, &clock).expect_err("second push");
+        assert_eq!(err, PlanError::PlanStartsAfterToday);
+        assert_eq!(once.plan.anchor, date(2026, 12, 8));
+        assert_eq!(once.plan.eta, date(2026, 12, 10));
     }
 
     #[test]

@@ -106,6 +106,9 @@ pub enum PlanError {
     #[error("the schedule ran out of calendar days")]
     DateOverflow,
 
+    #[error("the plan already starts after today")]
+    PlanStartsAfterToday,
+
     #[error("hard prerequisites cycle through skill {0}")]
     CyclicPrerequisites(SkillId),
 
