@@ -28,7 +28,9 @@ keyed_dir=$(mktemp -d)
 cut_input=$(mktemp)
 cut_report=$(mktemp)
 case_input=$(mktemp)
-trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir"' EXIT
+keyed_shapes=$(mktemp)
+keyed_shapes_dir=$(mktemp -d)
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir"' EXIT
 
 # The export is built in var/ and moved out only after every check passes. A
 # failed export must leave no temp file there either.
@@ -439,6 +441,96 @@ if [[ "$clean_name" != "${today}_batch-3_cursor.jsonl" ]]; then
   printf '%s\n' "$clean_name" >&2
   exit 1
 fi
+
+# Account values, SSH public keys and SSH signature blocks become <id>, both
+# as parsed JSON and as JSON text inside a string. A sha256 checksum under
+# another key and prose that names a key type are kept. The values are joined
+# at run time, so this file holds none of them whole.
+acct_piece='5b9e2c7d1f4a8036'
+sum_hex='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+sig_dash='-----'
+sig_word='SIGNATURE'
+python3 - "$keyed_shapes" "$acct_piece" "$sum_hex" "$sig_dash" "$sig_word" <<'PY'
+import json
+import sys
+
+path, acct_piece, sum_hex, dash, word = sys.argv[1:]
+acct = acct_piece * 4
+heads = (
+    ("ed25519", "ssh-ed25519", "C3NzaC1lZDI1NTE5"),
+    ("rsa", "ssh-rsa", "B3NzaC1yc2E"),
+    ("ecdsa", "ecdsa-sha2-nistp256", "E2VjZHNhLXNoYTItbmlzdHAyNTY"),
+    ("sk", "sk-ssh-ed25519" + "@" + "openssh.com", "GnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t"),
+)
+begin = dash + "BEGIN SSH " + word + dash
+end = dash + "END SSH " + word + dash
+sig_body = ("U1NIU0lH" + "AAAAAQAAADMAAAAL", "Vb7Rq2Lm9Xc4Tz8Kw1Hn6Jd3", "Ps5Gy0Fa=")
+
+
+def block(sep):
+    return begin + sep + sep.join(sig_body) + sep + end
+
+
+rows = [
+    {"case": "account_parsed", "account": acct},
+    {"case": "account_text", "content": json.dumps({"account": acct, "n": 1})},
+    {"case": "account_escaped", "content": json.dumps({"stdout": json.dumps({"account": acct})})},
+    {"case": "sig_raw", "content": "tree abc\ngpgsig " + block("\n ") + "\n\nmessage"},
+    {"case": "sig_json", "content": json.dumps({"stdout": block("\n") + "\nmiddle text\n" + block("\n")})},
+    {"case": "checksum", "sha256": sum_hex, "content": sum_hex + "  gitleaks_8.30.1_linux_x64.tar.gz"},
+    {"case": "prose", "content": "Use an ssh-ed25519 key or an ssh-rsa key."},
+]
+# Labels, not key types, name the cases: the email rule would rewrite the
+# sk-ssh type in a case name.
+for n, (label, kind, head) in enumerate(heads):
+    pub = kind + " AAAA" + head + "Qm" + str(n) + "Xv7Lr2Kp9Tz4Wn6Hb8Jd"
+    rows.append({"case": "ssh_raw_" + label, "content": "pub " + pub + " laptop"})
+    rows.append({"case": "ssh_json_" + label, "content": json.dumps({"stdout": "pub " + pub})})
+with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    for row in rows:
+        handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+PY
+keyed_cmd=("$BASH" scripts/export-session.sh --tool claude --batch 4 --date 2026-12-05 --input "$keyed_shapes" --out-dir "$keyed_shapes_dir")
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  keyed_cmd+=(--allow-no-gitleaks)
+fi
+if ! keyed_shapes_log=$("${keyed_cmd[@]}" 2>&1); then
+  echo "session export test: the account and SSH cases did not export" >&2
+  printf '%s\n' "$keyed_shapes_log" >&2
+  exit 1
+fi
+python3 - "$keyed_shapes_dir/2026-12-05_batch-4_claude.jsonl" "$sum_hex" <<'PY'
+import json
+import sys
+
+path, sum_hex = sys.argv[1:]
+with open(path, encoding="utf-8") as handle:
+    rows = {}
+    for line in handle:
+        row = json.loads(line)
+        rows[row.pop("case")] = row
+expected = {
+    "account_parsed": {"account": "<id>"},
+    "account_text": {"content": '{"account": "<id>", "n": 1}'},
+    "account_escaped": {"content": '{"stdout": "{\\"account\\": \\"<id>\\"}"}'},
+    "sig_raw": {"content": "tree abc\ngpgsig <id>\n\nmessage"},
+    "sig_json": {"content": '{"stdout": "<id>\\nmiddle text\\n<id>"}'},
+    "checksum": {"sha256": sum_hex, "content": sum_hex + "  gitleaks_8.30.1_linux_x64.tar.gz"},
+    "prose": {"content": "Use an ssh-ed25519 key or an ssh-rsa key."},
+}
+for label in ("ed25519", "rsa", "ecdsa", "sk"):
+    expected["ssh_raw_" + label] = {"content": "pub <id> laptop"}
+    expected["ssh_json_" + label] = {"content": '{"stdout": "pub <id>"}'}
+failed = False
+for case, want in expected.items():
+    got = rows.get(case)
+    if got != want:
+        print("session export test: {0} came out as {1!r}".format(case, got), file=sys.stderr)
+        failed = True
+if failed:
+    sys.exit(1)
+print("session export test: account and SSH redaction ok")
+PY
 
 # Claude transcripts log the request beta flags as an array of dated names. The
 # default rules read the name after a flag such as oauth-2025-04-20 as a key.
