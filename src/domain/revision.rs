@@ -166,6 +166,9 @@ impl RevisionLog {
 
 /// The same rules `from_revisions` uses on the way back in.
 fn validate_chain(revisions: &[PlanRevision]) -> Result<(), PlanError> {
+    if revisions.is_empty() {
+        return Err(PlanError::EmptyRevisionLog);
+    }
     let mut seen = BTreeSet::new();
     for (index, revision) in revisions.iter().enumerate() {
         if !seen.insert(revision.id) {
@@ -1024,6 +1027,29 @@ mod tests {
         assert_eq!(kept.blocks, kept_blocks);
         assert_eq!(kept.done_blocks, 1);
         assert_eq!(kept.minutes, 50);
+    }
+
+    #[test]
+    fn from_revisions_rejects_an_empty_list() {
+        assert_eq!(
+            RevisionLog::from_revisions(Vec::new()).expect_err("empty"),
+            PlanError::EmptyRevisionLog
+        );
+        assert!(serde_json::from_str::<RevisionLog>("[]").is_err());
+    }
+
+    #[test]
+    fn record_on_an_empty_log_rejects_a_parent() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (_, _, revision) = web_plan(&clock, 7);
+        let mut log = RevisionLog {
+            revisions: Vec::new(),
+        };
+        let mut parented = revision;
+        parented.parent = Some(RevisionId(1));
+        let err = log.record(parented.clone()).expect_err("parent");
+        assert_eq!(err, PlanError::BrokenRevisionChain(parented.id));
+        assert!(log.revisions().is_empty());
     }
 
     #[test]
