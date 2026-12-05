@@ -121,7 +121,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Add the Rust track in a free id range and keep the original 100 entries byte-for-byte. `SkillId` is a `u32` newtype. Curated prerequisites and Full/Partial transfers live in `skill_meta.json`; everything else gets defaults. Plans are append-only revisions with one semantic diff.
 - **Why:** The demo is a TypeScript developer aiming at a Rust backend. Numeric ids match the file. The same inputs always yield the same gap, order, durations and diff, with or without the LLM.
 - **Agent's role:** The agent wrote the skills, the catalog checks, and the pure functions. The developer reviews the curated graph.
-- **Commits:** pending
+- **Commits:** `3d48ae4`, `9b3354f`, `875e4fa`, `5a1e04f`
 - **Looking back:** Too early to assess. The UI does not use the core yet.
 
 ## Anything else
