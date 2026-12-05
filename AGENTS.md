@@ -12,7 +12,7 @@ Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
 
 The Cursor cloud agent does not touch `.claude/`. The developer and Claude Code own that directory. Never create `CLAUDE.md`.
 
-Shell scripts must stay compatible with macOS `/bin/bash` 3.2: no associative arrays, no `mapfile` / `readarray`, no `${var,,}`, no `|&`, and no negative array indexes.
+Shell scripts must stay compatible with macOS `/bin/bash` 3.2: no associative arrays, no `mapfile` / `readarray`, no `${var,,}`, no `|&`, and no negative array indexes. Every EXIT trap ends with `[[ "${finished:-0}" == 1 ]] || exit 1`, and a script sets `finished=1` only where it chooses its own exit code.
 
 ## Conventions
 

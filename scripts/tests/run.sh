@@ -28,7 +28,12 @@ keyed_dir=$(mktemp -d)
 cut_input=$(mktemp)
 cut_report=$(mktemp)
 case_input=$(mktemp)
-trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir"' EXIT
+keyed_shapes=$(mktemp)
+keyed_shapes_dir=$(mktemp -d)
+# bash 3.2 exits 0 when an unbound variable stops a script that has an EXIT
+# trap, and $? in the trap reads 0 too. Tests that stop early would then pass,
+# so the trap exits 1 unless the last line set finished=1.
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 
 # The export is built in var/ and moved out only after every check passes. A
 # failed export must leave no temp file there either.
@@ -440,6 +445,185 @@ if [[ "$clean_name" != "${today}_batch-3_cursor.jsonl" ]]; then
   exit 1
 fi
 
+# Account values, SSH public keys, SSH signature blocks and uppercase SHA256:
+# fingerprints become <id>, both as parsed JSON and as JSON text inside a
+# string. A lowercase sha256: hex digest, a plain 64-hex checksum and prose
+# that names a key type are kept. The values are joined at run time, so this
+# file holds none of them whole.
+acct_piece='5b9e2c7d1f4a8036'
+sum_hex='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+sig_dash='-----'
+sig_word='SIGNATURE'
+# 43 base64 characters, including + and /, built from pieces so this file
+# holds no fingerprint. The mark is uppercase; the lowercase digest below is
+# a different shape.
+fp_head='SHA'
+fp_tail='256:'
+fp_a='mV3kQ9xR'
+fp_b='2nL7pW4s'
+fp_c='T8yH6bJ1'
+fp_d='c5dF0gZ+'
+fp_e='/aUeIoY'
+fp_f='wNq3'
+fp_body="${fp_a}${fp_b}${fp_c}${fp_d}${fp_e}${fp_f}"
+fp="${fp_head}${fp_tail}${fp_body}"
+if [[ "${#fp_body}" -ne 43 ]]; then
+  echo "session export test: the fingerprint body is ${#fp_body} characters, not 43" >&2
+  exit 1
+fi
+python3 - "$keyed_shapes" "$acct_piece" "$sum_hex" "$sig_dash" "$sig_word" "$fp" <<'PY'
+import json
+import sys
+
+path, acct_piece, sum_hex, dash, word, fp = sys.argv[1:]
+acct = acct_piece * 4
+heads = (
+    ("ed25519", "ssh-ed25519", "C3NzaC1lZDI1NTE5"),
+    ("rsa", "ssh-rsa", "B3NzaC1yc2E"),
+    ("ecdsa", "ecdsa-sha2-nistp256", "E2VjZHNhLXNoYTItbmlzdHAyNTY"),
+    ("sk", "sk-ssh-ed25519" + "@" + "openssh.com", "GnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t"),
+    # Types outside the first fixed list: a certificate, DSA and a
+    # security-key ECDSA key.
+    ("cert", "ssh-ed25519-cert-v01" + "@" + "openssh.com", "IHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29t"),
+    ("dss", "ssh-dss", "B3NzaC1kc3M"),
+    ("skecdsa", "sk-ecdsa-sha2-nistp256" + "@" + "openssh.com", "InNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20"),
+)
+begin = dash + "BEGIN SSH " + word + dash
+end = dash + "END SSH " + word + dash
+sig_body = ("U1NIU0lH" + "AAAAAQAAADMAAAAL", "Vb7Rq2Lm9Xc4Tz8Kw1Hn6Jd3", "Ps5Gy0Fa=")
+
+
+def block(sep):
+    return begin + sep + sep.join(sig_body) + sep + end
+
+
+rows = [
+    {"case": "account_parsed", "account": acct},
+    {"case": "account_text", "content": json.dumps({"account": acct, "n": 1})},
+    {"case": "account_escaped", "content": json.dumps({"stdout": json.dumps({"account": acct})})},
+    {"case": "sig_raw", "content": "tree abc\ngpgsig " + block("\n ") + "\n\nmessage"},
+    {"case": "sig_json", "content": json.dumps({"stdout": block("\n") + "\nmiddle text\n" + block("\n")})},
+    {"case": "checksum", "sha256": sum_hex, "content": sum_hex + "  gitleaks_8.30.1_linux_x64.tar.gz"},
+    {"case": "prose", "content": "Use an ssh-ed25519 key or an ssh-rsa key."},
+    # A word that ends in sk- is not a key type, even before an AAAA run. Not
+    # task-runner: the CI account is named runner, and the export replaces the
+    # account name with <user>.
+    {"case": "word_prefix", "content": "the disk-image AAAAbbbbcccc flag"},
+]
+# Labels, not key types, name the cases: the email rule would rewrite the
+# sk-ssh type in a case name.
+for n, (label, kind, head) in enumerate(heads):
+    pub = kind + " AAAA" + head + "Qm" + str(n) + "Xv7Lr2Kp9Tz4Wn6Hb8Jd"
+    rows.append({"case": "ssh_raw_" + label, "content": "pub " + pub + " laptop"})
+    rows.append({"case": "ssh_json_" + label, "content": json.dumps({"stdout": "pub " + pub})})
+# A key on the line after another, inside JSON text: the decoded string holds
+# a backslash and an n right before the key type.
+nl_pub = "ssh-rsa" + " AAAA" + "B3NzaC1yc2E" + "Qm9Xv7Lr2Kp9Tz4Wn6Hb8Jd"
+rows.append({"case": "ssh_after_newline", "content": json.dumps({"stdout": "keys:\n" + nl_pub})})
+# ssh-keygen -l, git log --format=%GK, and the --show-signature wording.
+# The padded form keeps the optional trailing "=" inside the replacement.
+show = 'Good "git" signature for signer with ED25519 key ' + fp
+rows.append({"case": "fp_keygen", "content": "256 " + fp + " laptop (ED25519)"})
+rows.append({"case": "fp_padded", "content": "256 " + fp + "= laptop (ED25519)"})
+rows.append({"case": "fp_gk", "content": "abc1234 G " + fp})
+rows.append({"case": "fp_show_raw", "content": show})
+rows.append({"case": "fp_show_json", "content": json.dumps({"stdout": show})})
+rows.append({"case": "sha_digest", "content": "sha256:" + sum_hex})
+rows.append({"case": "plain_sum", "content": sum_hex})
+with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    for row in rows:
+        handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+PY
+keyed_cmd=("$BASH" scripts/export-session.sh --tool claude --batch 4 --date 2026-12-05 --input "$keyed_shapes" --out-dir "$keyed_shapes_dir")
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  keyed_cmd+=(--allow-no-gitleaks)
+fi
+if ! keyed_shapes_log=$("${keyed_cmd[@]}" 2>&1); then
+  echo "session export test: the account and SSH cases did not export" >&2
+  printf '%s\n' "$keyed_shapes_log" >&2
+  exit 1
+fi
+python3 - "$keyed_shapes_dir/2026-12-05_batch-4_claude.jsonl" "$sum_hex" <<'PY'
+import json
+import sys
+
+path, sum_hex = sys.argv[1:]
+with open(path, encoding="utf-8") as handle:
+    rows = {}
+    for line in handle:
+        row = json.loads(line)
+        rows[row.pop("case")] = row
+expected = {
+    "account_parsed": {"account": "<id>"},
+    "account_text": {"content": '{"account": "<id>", "n": 1}'},
+    "account_escaped": {"content": '{"stdout": "{\\"account\\": \\"<id>\\"}"}'},
+    "sig_raw": {"content": "tree abc\ngpgsig <id>\n\nmessage"},
+    "sig_json": {"content": '{"stdout": "<id>\\nmiddle text\\n<id>"}'},
+    "checksum": {"sha256": sum_hex, "content": sum_hex + "  gitleaks_8.30.1_linux_x64.tar.gz"},
+    "prose": {"content": "Use an ssh-ed25519 key or an ssh-rsa key."},
+    "fp_keygen": {"content": "256 <id> laptop (ED25519)"},
+    "fp_padded": {"content": "256 <id> laptop (ED25519)"},
+    "fp_gk": {"content": "abc1234 G <id>"},
+    "fp_show_raw": {"content": 'Good "git" signature for signer with ED25519 key <id>'},
+    "fp_show_json": {"content": json.dumps({"stdout": 'Good "git" signature for signer with ED25519 key <id>'})},
+    "sha_digest": {"content": "sha256:" + sum_hex},
+    "plain_sum": {"content": sum_hex},
+    "word_prefix": {"content": "the disk-image AAAAbbbbcccc flag"},
+    "ssh_after_newline": {"content": '{"stdout": "keys:\\n<id>"}'},
+}
+for label in ("ed25519", "rsa", "ecdsa", "sk", "cert", "dss", "skecdsa"):
+    expected["ssh_raw_" + label] = {"content": "pub <id> laptop"}
+    expected["ssh_json_" + label] = {"content": '{"stdout": "pub <id>"}'}
+failed = False
+for case, want in expected.items():
+    got = rows.get(case)
+    if got != want:
+        print("session export test: {0} came out as {1!r}".format(case, got), file=sys.stderr)
+        failed = True
+if failed:
+    sys.exit(1)
+print("session export test: account and SSH redaction ok")
+PY
+
+# An account object or array inside JSON text is not rewritten by the export.
+# The scan must fail it, so the export exits non-zero and writes nothing.
+nested_acct_input=$(mktemp)
+nested_acct_dir=$(mktemp -d)
+python3 - "$nested_acct_input" "$acct_piece" <<'PY'
+import json
+import sys
+
+path, acct_piece = sys.argv[1:]
+acct = acct_piece * 4
+# The key is a name, so this file never holds an account key before an object.
+key = "account"
+rows = [
+    {"content": json.dumps({key: {"hash": acct}})},
+    {"content": json.dumps({key: [acct]})},
+]
+with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    for row in rows:
+        handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+PY
+nested_acct_cmd=("$BASH" scripts/export-session.sh --tool claude --batch 4 --date 2026-12-05 --input "$nested_acct_input" --out-dir "$nested_acct_dir")
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  nested_acct_cmd+=(--allow-no-gitleaks)
+fi
+nested_acct_status=0
+"${nested_acct_cmd[@]}" >/dev/null 2>&1 || nested_acct_status=$?
+nested_acct_left=$(find "$nested_acct_dir" -mindepth 1 -print)
+rm -f "$nested_acct_input"
+rm -rf "$nested_acct_dir"
+if [[ "$nested_acct_status" -eq 0 || -n "$nested_acct_left" ]]; then
+  echo "session export test: an account object in JSON text exported (exit ${nested_acct_status})" >&2
+  exit 1
+fi
+if [[ "$(export_temps)" != "$temps_before" ]]; then
+  echo "session export test: the account object export left a temp file in var/" >&2
+  exit 1
+fi
+echo "session export test: account object export fails ok"
+
 # Claude transcripts log the request beta flags as an array of dated names. The
 # default rules read the name after a flag such as oauth-2025-04-20 as a key.
 # .gitleaks.toml drops only that match: the list exports clean, and a fake key
@@ -667,3 +851,87 @@ expect_redaction_hit "the escaped login id" "$login_esc_json"
 expect_redaction_hit "the spaced login id" "$login_spaced"
 expect_redaction_hit "the spaced escaped login id" "$login_esc_spaced"
 expect_redaction_hit "the agent path link" "$agent_link"
+
+# The scan fails on an account value, an SSH public key, an SSH signature
+# marker and an uppercase SHA256: fingerprint, raw and as JSON text inside a
+# string. It passes the <id> placeholder, a null account, a lowercase sha256:
+# hex digest, a plain 64-hex checksum and prose that names a key type, or
+# every clean export would fail. Values are joined at run time.
+expect_redaction_clean() {
+  local label="$1"
+  local contents="$2"
+  local file status
+  file=$(mktemp)
+  printf '%s\n' "$contents" > "$file"
+  status=0
+  "$BASH" scripts/check-redaction.sh "$file" >/dev/null 2>&1 || status=$?
+  rm -f "$file"
+  if [[ "$status" -ne 0 ]]; then
+    echo "session export test: ${label} was a scan hit (exit ${status})" >&2
+    exit 1
+  fi
+}
+acct_hex="${acct_piece}${acct_piece}${acct_piece}${acct_piece}"
+acct_raw="${dq}account${dq}"
+acct_esc="${esc_q}account${esc_q}"
+content_key="${dq}content${dq}"
+expect_redaction_hit "the account value" "{${dq}type${dq}:${dq}api-request${dq},${acct_raw}:${dq}${acct_hex}${dq}}"
+expect_redaction_hit "the account number" "{${acct_raw}: 12345678}"
+expect_redaction_hit "the escaped account value" "{${content_key}:${dq}{${acct_esc}: ${esc_q}${acct_hex}${esc_q}}${dq}}"
+# JSON text inside JSON text: each quote has three backslashes in the file.
+esc3_q="${bs}${bs}${bs}${dq}"
+expect_redaction_hit "the double-escaped account value" "{${content_key}:${dq}{${esc_q}stdout${esc_q}:${esc_q}{${esc3_q}account${esc3_q}: ${esc3_q}${acct_hex}${esc3_q}}${esc_q}}${dq}}"
+# An object or array value: the export leaves it inside JSON text, so the scan
+# is what stops it.
+expect_redaction_hit "the account object" "{${acct_raw}: {${dq}hash${dq}: ${dq}${acct_hex}${dq}}}"
+expect_redaction_hit "the account array" "{${acct_raw}: [${dq}${acct_hex}${dq}]}"
+expect_redaction_hit "the escaped account object" "{${content_key}:${dq}{${acct_esc}: {${esc_q}hash${esc_q}: ${esc_q}${acct_hex}${esc_q}}}${dq}}"
+expect_redaction_hit "the escaped account array" "{${content_key}:${dq}{${acct_esc}: [${esc_q}${acct_hex}${esc_q}]}${dq}}"
+expect_redaction_clean "the account placeholder" "{${acct_raw}:${dq}<id>${dq},${content_key}:${dq}{${acct_esc}:${esc_q}<id>${esc_q}}${dq}}"
+expect_redaction_clean "the double-escaped account placeholder" "{${content_key}:${dq}{${esc3_q}account${esc3_q}: ${esc3_q}<id>${esc3_q}}${dq}}"
+expect_redaction_clean "a null account" "{${acct_raw}:null}"
+expect_redaction_clean "the sha256 checksum" "{${dq}sha256${dq}:${dq}${sum_hex}${dq},${content_key}:${dq}${sum_hex}  gitleaks_8.30.1_linux_x64.tar.gz${dq}}"
+
+at='@'
+# The last three types were missing from the first fixed list. Only ssh-dss
+# shows that in the scan: the certificate and sk-ecdsa types end in
+# @openssh.com, which the email rule reports anyway. The export test above
+# shows all three.
+pub_types=(ssh-ed25519 ssh-rsa ecdsa-sha2-nistp256 "sk-ssh-ed25519${at}openssh.com" "ssh-ed25519-cert-v01${at}openssh.com" ssh-dss "sk-ecdsa-sha2-nistp256${at}openssh.com")
+pub_heads=(C3NzaC1lZDI1NTE5 B3NzaC1yc2E E2VjZHNhLXNoYTItbmlzdHAyNTY GnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t IHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29t B3NzaC1kc3M InNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20)
+i=0
+while [[ "$i" -lt "${#pub_types[@]}" ]]; do
+  pub="${pub_types[$i]} AAAA${pub_heads[$i]}Qm${i}Xv7Lr2Kp9Tz4Wn6Hb8Jd"
+  expect_redaction_hit "the ${pub_types[$i]} key" "pub ${pub} laptop"
+  # Right after an escaped quote, so a rule that wants a space before the
+  # type misses it.
+  expect_redaction_hit "the escaped ${pub_types[$i]} key" "{${content_key}:${dq}{${esc_q}stdout${esc_q}:${esc_q}${pub}${esc_q}}${dq}}"
+  i=$((i + 1))
+done
+expect_redaction_clean "prose that names a key type" "Use an ssh-ed25519 key or an ssh-rsa key."
+expect_redaction_clean "a word that ends in sk-" "the disk-image AAAAbbbbcccc flag"
+# A key right after an escaped newline in JSON text: the character before the
+# type is the n of the escape, so a boundary on letters alone misses it.
+expect_redaction_hit "a key after an escaped newline" "{${content_key}:${dq}keys:${bs}n${pub_types[1]} AAAA${pub_heads[1]}Qm9Xv7Lr2Kp9Tz4Wn6Hb8Jd${dq}}"
+
+sig_begin="${sig_dash}BEGIN SSH ${sig_word}${sig_dash}"
+sig_end="${sig_dash}END SSH ${sig_word}${sig_dash}"
+sig_line1='U1NIU0lHAAAAAQAAADMAAAAL'
+sig_line2='Vb7Rq2Lm9Xc4Tz8Kw1Hn6Jd3'
+expect_redaction_hit "the signature block" "$(printf 'tree abc\ngpgsig %s\n %s\n %s\n %s\n' "$sig_begin" "$sig_line1" "$sig_line2" "$sig_end")"
+expect_redaction_hit "the escaped signature block" "{${content_key}:${dq}${sig_begin}${bs}n${sig_line1}${bs}n${sig_line2}${bs}n${sig_end}${dq}}"
+expect_redaction_hit "a signature block cut after its start" "$(printf 'gpgsig %s\n %s\n' "$sig_begin" "$sig_line1")"
+expect_redaction_hit "a signature block cut before its end" "$(printf ' %s\n %s\n' "$sig_line2" "$sig_end")"
+
+# The same fingerprint shapes the export covers. A lowercase sha256: digest
+# and a plain 64-hex checksum must not be hits, or the checksum cases above
+# could not export.
+expect_redaction_hit "the ssh-keygen fingerprint" "256 ${fp} laptop (ED25519)"
+expect_redaction_hit "the padded ssh-keygen fingerprint" "256 ${fp}= laptop (ED25519)"
+expect_redaction_hit "the signing key fingerprint" "abc1234 G ${fp}"
+expect_redaction_hit "the show-signature line" "Good \"git\" signature for signer with ED25519 key ${fp}"
+expect_redaction_hit "the escaped show-signature line" "{${content_key}:${dq}Good ${bs}${dq}git${bs}${dq} signature for signer with ED25519 key ${fp}${dq}}"
+expect_redaction_clean "the lowercase sha256 digest" "sha256:${sum_hex}"
+expect_redaction_clean "the plain hex checksum" "${sum_hex}"
+echo "session export test: account and SSH scan ok"
+finished=1

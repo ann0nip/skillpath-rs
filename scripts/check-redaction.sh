@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Scan tracked files for home paths, emails, Cursor session ids, account ids,
-# and token-shaped strings. Prints file:line for each hit and never prints the match itself.
+# account values, SSH public keys, signatures and fingerprints, and
+# token-shaped strings.
+# Prints file:line for each hit and never prints the match itself.
 # Cargo.lock is skipped. The only allow-listed content file is the synthetic
 # session fixture. Docs use /Users/<name> and example.com / example.org.
 # Bash 3.2: hits are a plain list, not an associative array.
@@ -26,6 +28,8 @@ avatar_host='avatars.githubusercontent.com'
 avatar_user='/u/'
 login_word='login'
 id_word='id'
+account_word='account'
+sig_word='SIGNATURE'
 
 home_pattern="${users_prefix}[A-Za-z0-9]|${home_prefix}[A-Za-z0-9]"
 # URL-encoded /Users/ and /home/ prefixes. The character class keeps this file free of a literal.
@@ -41,6 +45,31 @@ avatar_pattern="${avatar_host}${avatar_user}[0-9]+"
 sp='[[:space:]]*'
 login_id_pattern="\"${login_word}\"${sp}:${sp}\"[^\"]*\"${sp},${sp}\"${id_word}\"${sp}:${sp}[0-9]+"
 login_id_esc_pattern="\\\\\"${login_word}\\\\\"${sp}:${sp}\\\\\"[^\\\\\"]*\\\\\"${sp},${sp}\\\\\"${id_word}\\\\\"${sp}:${sp}[0-9]+"
+# An account value other than the <id> placeholder: a string, a number, an
+# object or an array, with raw quotes or with the escaped quotes of JSON text
+# inside a string, nested any number of times (one or more backslashes). The
+# export does not rewrite an object or array inside JSON text, so this is what
+# stops one. A null is not a hit. Matched by key, so a sha256 checksum
+# elsewhere is not a hit.
+account_pattern="\"${account_word}\"${sp}:${sp}(\"[^\"<]|-?[0-9]|[{[])"
+account_esc_pattern="(\\\\)+\"${account_word}(\\\\)+\"${sp}:${sp}((\\\\)+\"[^\"<\\\\]|-?[0-9]|[{[])"
+# Any ssh-, ecdsa- or sk- key or certificate type followed by its base64 body,
+# which starts with AAAA. Matched by that shape, not by a list of types. The
+# type starts a word (disk-image is kept) or follows an escaped newline,
+# return or tab, as in a list of keys inside JSON text.
+ssh_key_pattern='(^|[^A-Za-z0-9]|\\[nrt])(ssh|ecdsa|sk)-[A-Za-z0-9.@-]+[[:space:]]+AAAA[A-Za-z0-9+/]{8,}'
+# Either marker of an SSH signature block. The export replaces a whole block,
+# so a marker left behind means a block it could not match, such as a cut one.
+ssh_sig_pattern="-----(BEGIN|END) SSH ${sig_word}-----"
+# An OpenSSH fingerprint: uppercase SHA256:, 43 base64 characters, and an
+# optional trailing "=". The mark is built from pieces so this file does not
+# contain a literal fingerprint. A lowercase sha256: hex digest is not this
+# shape. The mark starts a token, and the body must end, so a longer digest
+# is not a hit.
+fp_head='SHA'
+fp_tail='256:'
+fp_mark="${fp_head}${fp_tail}"
+ssh_fp_pattern='(^|[^A-Za-z0-9])'"${fp_mark}"'[A-Za-z0-9+/]{43}=?($|[^A-Za-z0-9+/=])'
 
 # Keep this list small. Docs are not skipped: their examples are written so the
 # patterns do not match. Only the synthetic fixture holds real-looking samples.
@@ -59,7 +88,11 @@ is_skipped() {
 }
 
 hits_file=$(mktemp)
-trap 'rm -f "$hits_file"' EXIT
+# bash 3.2 exits 0 when an unbound variable stops a script that has an EXIT
+# trap, and $? in the trap reads 0 too. A scan that stops early would then
+# pass. finished=1 is set only where the scan picks its own exit code, so any
+# other exit fails.
+trap 'rm -f "$hits_file"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 
 note_line() {
   printf '%s:%s\n' "$1" "$2" >> "$hits_file"
@@ -141,6 +174,11 @@ scan_file() {
   scan_pattern "$file" "$avatar_pattern"
   scan_login_pattern "$file" "$login_id_pattern"
   scan_login_pattern "$file" "$login_id_esc_pattern"
+  scan_pattern "$file" "$account_pattern"
+  scan_pattern "$file" "$account_esc_pattern"
+  scan_pattern "$file" "$ssh_key_pattern"
+  scan_pattern "$file" "$ssh_sig_pattern"
+  scan_pattern "$file" "$ssh_fp_pattern"
   scan_emails "$file"
 }
 
@@ -233,12 +271,14 @@ if [[ "${1:-}" == "--cached" ]]; then
 elif [[ "${1:-}" == "--commits" ]]; then
   if [[ -z "${2:-}" ]]; then
     echo "redaction scan: --commits needs a revision range" >&2
+    finished=1
     exit 2
   fi
   scan_commits "$2"
 elif [[ "${1:-}" == "--from-env" ]]; then
   if [[ -z "${2:-}" ]]; then
     echo "redaction scan: --from-env needs a variable name" >&2
+    finished=1
     exit 2
   fi
   scan_env_body "$2"
@@ -258,6 +298,8 @@ else
   done < <(git ls-files -z)
 fi
 
+# The scan ran to the end. The exits below are its result.
+finished=1
 if [[ ! -s "$hits_file" ]]; then
   echo "redaction scan: ok"
   exit 0

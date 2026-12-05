@@ -102,7 +102,10 @@ mkdir -p "$out_dir"
 # export killed before the trap runs leaves its temp file in var/ only.
 mkdir -p var
 out=$(mktemp "var/.export.XXXXXX")
-trap 'rm -f "$out"' EXIT
+# bash 3.2 exits 0 when an unbound variable stops a script that has an EXIT
+# trap, and $? in the trap reads 0 too. Any exit while this trap is set is a
+# failure, so it exits 1 unless the script reached its last line.
+trap 'rm -f "$out"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 
 account_name=$(id -un)
 account_dash=${account_name//_/-}
@@ -195,6 +198,42 @@ login_id_re = re.compile(
     r"|"
     r'(\\"login\\"\s*:\s*\\"[^\\"]*\\"\s*,\s*\\"id\\"\s*:\s*)[0-9]+'
 )
+# The value of an account key, matched by key and never by shape, so a 64-hex
+# checksum under any other key is kept. Parsed keys are handled in redact();
+# this covers JSON text inside a string, raw and with escaped quotes.
+account_key = "account"
+account_text_re = re.compile(
+    r'("' + account_key + r'"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+\-]*)'
+    r"|"
+    r'(\\"' + account_key + r'\\"\s*:\s*)(?:\\"[^"\\]*\\"|-?[0-9][0-9.eE+\-]*)'
+)
+# An SSH public key or certificate: any ssh-, ecdsa- or sk- type, then a base64
+# body, which always starts with AAAA. Matched by that shape, not by a list of
+# types, so ssh-dss, certificates and sk-ecdsa keys are covered too. Prose
+# such as "an ssh-rsa key" is kept. The type must start a word, so a word
+# such as disk-image is kept, but it may follow an escaped newline, return or
+# tab, as in a list of keys inside JSON text.
+ssh_key_re = re.compile(
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:ssh|ecdsa|sk)-[A-Za-z0-9.@-]+\s+AAAA[A-Za-z0-9+/]{8,}={0,3}"
+)
+# A whole SSH signature block. In a decoded string its line breaks are real
+# newlines, or a backslash and n when the block sat in JSON text; .*? with
+# re.S spans both. Built from pieces so this file has no literal marker.
+sig_word = "SIGNATURE"
+ssh_sig_re = re.compile(
+    "-----BEGIN SSH " + sig_word + "-----.*?-----END SSH " + sig_word + "-----",
+    re.S,
+)
+# An OpenSSH key fingerprint, as printed by ssh-keygen -l, git log
+# --format=%GK and git log --show-signature: uppercase SHA256:, then 43
+# base64 characters and an optional padding "=". The mark is built from
+# pieces so this file has no literal fingerprint. It must start a token and
+# the body must end, so a longer digest stays whole. A lowercase sha256:
+# hex digest is a different shape and is kept.
+fp_mark = "SHA" + "256:"
+ssh_fp_re = re.compile(
+    r"(?<![A-Za-z0-9])" + fp_mark + r"[A-Za-z0-9+/]{43}=?(?![A-Za-z0-9+/=])"
+)
 timestamp_re = re.compile(r"^\d{4}-\d{2}-\d{2}T")
 report_date = os.environ.get("REPORT_DATE") == "1"
 earliest = None
@@ -239,6 +278,12 @@ def replace_login_id(match):
     return prefix + "<id>"
 
 
+def replace_account(match):
+    if match.group(1) is not None:
+        return match.group(1) + '"<id>"'
+    return match.group(2) + '\\"<id>\\"'
+
+
 def replace_user(text, needle):
     if not needle or len(needle) < 2:
         return text
@@ -246,9 +291,15 @@ def replace_user(text, needle):
 
 
 def redact_text(text):
+    # SSH rules first: the email rule would rewrite an sk-ssh key type, which
+    # ends in @openssh.com, and leave the key body behind.
+    text = ssh_sig_re.sub("<id>", text)
+    text = ssh_key_re.sub("<id>", text)
+    text = ssh_fp_re.sub("<id>", text)
     text = link_re.sub("<link>", text)
     text = avatar_re.sub("avatars.githubusercontent.com/u/<id>", text)
     text = login_id_re.sub(replace_login_id, text)
+    text = account_text_re.sub(replace_account, text)
     text = secret_re.sub("<secret>", text)
     text = email_re.sub("<email>", text)
     text = bc_re.sub("<id>", text)
@@ -288,10 +339,17 @@ def redact(value):
         return [redact(item) for item in value]
     if isinstance(value, dict):
         return {
-            redact_text(key) if isinstance(key, str) else key: redact(item)
+            redact_text(key) if isinstance(key, str) else key: redact_keyed(key, item)
             for key, item in value.items()
         }
     return value
+
+
+def redact_keyed(key, item):
+    # Any account value but null or a flag, including a nested object.
+    if key == account_key and item is not None and not isinstance(item, bool):
+        return "<id>"
+    return redact(item)
 
 
 def split_lines(path):
@@ -419,3 +477,5 @@ count_placeholder "<secret>"
 count_placeholder "<user>"
 count_placeholder "<link>"
 echo "wrote=${out}"
+# The trap is already cleared here, but the flag means the same in every script.
+finished=1
