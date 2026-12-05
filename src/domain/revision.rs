@@ -517,6 +517,12 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_is_send_and_sync() {
+        fn shared<T: Send + Sync + ?Sized>() {}
+        shared::<dyn Clock>();
+    }
+
+    #[test]
     fn replan_functions_accept_a_shared_clock() {
         let clock: Arc<dyn Clock> = Arc::new(FixedClock::on(date(2026, 12, 7)));
         let (catalog, profile, revision) = web_plan(clock.as_ref(), 7);
