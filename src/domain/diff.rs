@@ -112,8 +112,12 @@ pub fn diff(before: &Plan, after: &Plan) -> PlanDiff {
         }
         // A finished step can sort later after a goal change. That is not a move.
         if !stable.contains(&step.skill_id) && !step.is_done() && !new_step.is_done() {
-            let old_shared = old_shared_at[&step.skill_id];
-            let new_shared = new_shared_at[&step.skill_id];
+            let Some(old_shared) = old_shared_at.get(&step.skill_id).copied() else {
+                continue;
+            };
+            let Some(new_shared) = new_shared_at.get(&step.skill_id).copied() else {
+                continue;
+            };
             changes.push(StepChange::Moved {
                 skill_id: step.skill_id,
                 places: index_delta(new_shared, old_shared),
