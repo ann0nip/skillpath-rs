@@ -109,7 +109,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** A checklist is easy to skip. The scripts fail the commit and the PR when a guard breaks, and session files are redacted the same way every time.
 - **Agent's role:** The developer asked for these guards. The agent wrote the scripts, the workflow, the hook, and the export.
 - **Later rules:** The export replaces `account` values, SSH public keys and SSH signature blocks with `<id>`, and the scan fails on them. Hex is matched by key, so sha256 checksums stay.
-- **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`, `597ff38`, `4d7c877`, `a126cf9`, `7731f6a`, `55a989d`, `3794a51`, `7d585b1`, `b2e3692`, `93012db`, `48afe24`, `8ff7e25`, `39bcadd`, `89b6850`, `1cb02a1`, `b4ea8e5`
+- **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`, `597ff38`, `4d7c877`, `a126cf9`, `7731f6a`, `55a989d`, `3794a51`, `7d585b1`, `b2e3692`, `93012db`, `48afe24`, `8ff7e25`, `39bcadd`, `89b6850`, `1cb02a1`, `b4ea8e5`, `27887b4`, `6420f62`
 - **Looking back:** Too early to assess.
 
 ## Anything else
