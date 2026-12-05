@@ -1,0 +1,40 @@
+# gitleaks default rules plus one allowlist entry.
+#
+# Claude Code transcripts log the request beta flags as a JSON array of dated
+# names (params.betas). generic-api-key reads a flag name that contains one of
+# its keywords, followed by a comma, as a key assignment, and the next flag
+# name as the key. The entry below drops only that match: two dated flag names
+# joined by "," and nothing else. The rule stays on for every other match.
+#
+# gitleaks reads long files in chunks. When a chunk ends inside the second flag
+# name, the match stops there without its closing quote. The second regex
+# covers that: a dated flag name, then a cut-off one built like a flag name, with
+# nothing after it. It starts with up to 12 lowercase letters. Every later piece
+# is a hyphen and then either up to 12 lowercase letters, or up to 8 digits with
+# at most one lowercase letter after them (as in 1m or 128k). Any other piece,
+# such as one that mixes letters and digits like a hex or base64 token, does not
+# fit and is still reported.
+#
+# Accepted limits: the first regex cannot tell a flag name from a lowercase,
+# hyphenated value that ends in a date. Such a value, in valid JSON right after
+# a dated name that contains a keyword, passes. The second regex cannot tell a
+# cut-off flag name from a value built the same way, for example a word followed
+# by digits. Such a value, cut at a chunk boundary right after a dated name that
+# contains a keyword, passes.
+
+# CI pins 8.30.1. gitleaks reads minVersion from 8.29.0 on: 8.29.1 warns that it
+# is older and keeps scanning. 8.28.0 and 8.24.3 ignore this key and still
+# report the beta-flag line, so an old gitleaks fails closed.
+minVersion = "8.30.1"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Dated beta flag names joined by commas in a JSON array"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = [
+  '''^[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})","[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})"$''',
+  '''^[a-z][a-z0-9-]*-(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|20[0-9]{6})","[a-z]{1,12}(?:-(?:[a-z]{0,12}|[0-9]{1,8}[a-z]?))*$''',
+]

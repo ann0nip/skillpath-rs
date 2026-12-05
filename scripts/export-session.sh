@@ -83,8 +83,11 @@ fi
 
 day=$(date -u +%Y-%m-%d)
 mkdir -p "$out_dir"
-# The final name is chosen only after the checks pass, so a failure leaves nothing.
-out=$(mktemp "${out_dir}/.export.XXXXXX")
+# The export is built in var/, which is gitignored, and moved into the output
+# folder only after every check passes. A failed export leaves nothing, and an
+# export killed before the trap runs leaves its temp file in var/ only.
+mkdir -p var
+out=$(mktemp "var/.export.XXXXXX")
 trap 'rm -f "$out"' EXIT
 
 account_name=$(id -un)
@@ -276,11 +279,14 @@ PY
 
 "$BASH" scripts/check-redaction.sh "$out"
 
+# The repo config is the default rules plus the beta-flag allowlist. gitleaks
+# looks for .gitleaks.toml next to the scanned file, not here, so pass it.
+gitleaks_config=".gitleaks.toml"
 if command -v gitleaks >/dev/null 2>&1; then
   if gitleaks dir --help >/dev/null 2>&1; then
-    gitleaks dir "$out" --redact
+    gitleaks dir "$out" --redact --config "$gitleaks_config"
   elif gitleaks detect --help >/dev/null 2>&1; then
-    gitleaks detect --no-git --source "$out" --redact
+    gitleaks detect --no-git --source "$out" --redact --config "$gitleaks_config"
   else
     echo "export-session: gitleaks has no dir or detect scanner" >&2
     exit 1

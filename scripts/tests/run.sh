@@ -6,6 +6,13 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
+# Locally a missing gitleaks only skips the gitleaks checks. CI installs it, so
+# there a missing gitleaks is a broken job, not a reason to skip.
+if [[ "${CI:-}" == "true" ]] && ! command -v gitleaks >/dev/null 2>&1; then
+  echo "session export test: gitleaks is not installed and CI=true" >&2
+  exit 1
+fi
+
 fixture="scripts/tests/session-sample.jsonl"
 work=$(mktemp)
 out_dir=$(mktemp -d)
@@ -14,7 +21,21 @@ extra_file="var/redact-extra.txt"
 users_file="var/redact-users.txt"
 clean=$(mktemp)
 clean_dir=$(mktemp -d)
-trap 'rm -f "$work" "$extra_file" "$users_file" "$clean"; rm -rf "$out_dir" "$clean_dir"' EXIT
+betas_input=$(mktemp)
+betas_dir=$(mktemp -d)
+keyed_input=$(mktemp)
+keyed_dir=$(mktemp -d)
+cut_input=$(mktemp)
+cut_report=$(mktemp)
+case_input=$(mktemp)
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir"' EXIT
+
+# The export is built in var/ and moved out only after every check passes. A
+# failed export must leave no temp file there either.
+export_temps() {
+  find var -maxdepth 1 -name '.export.*' | wc -l | tr -d ' '
+}
+temps_before=$(export_temps)
 
 users_prefix='/Users/'
 home_prefix='/home/'
@@ -219,6 +240,10 @@ if [[ -n "$(find "$fail_dir" -mindepth 1 -print)" ]]; then
   exit 1
 fi
 rm -rf "$fail_dir"
+if [[ "$(export_temps)" != "$temps_before" ]]; then
+  echo "session export test: a failed export left a temp file in var/" >&2
+  exit 1
+fi
 PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir" --allow-no-gitleaks >/dev/null
 
 # A session with nothing to redact must exit 0 and print a zero count.
@@ -232,6 +257,183 @@ if [[ "$clean_log" != *"<secret>: 0"* || "$clean_log" != *"wrote="* ]]; then
   echo "session export test: a clean session did not finish" >&2
   printf '%s\n' "$clean_log" >&2
   exit 1
+fi
+
+# Claude transcripts log the request beta flags as an array of dated names. The
+# default rules read the name after a flag such as oauth-2025-04-20 as a key.
+# .gitleaks.toml drops only that match: the list exports clean, and a fake key
+# on the same line still fails the export. These checks need gitleaks.
+if command -v gitleaks >/dev/null 2>&1; then
+  betas_json='"betas":["claude-code-20250219","oauth-2025-04-20","juniper-cobalt-2025-07-21","other-feature-2025-02-20"]'
+  printf '{"type":"request","params":{%s}}\n' "$betas_json" > "$betas_input"
+  # Without the repo config the line must be a hit, or the export check proves nothing.
+  if env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML gitleaks dir "$betas_input" --no-banner >/dev/null 2>&1; then
+    default_status=0
+  else
+    default_status=$?
+  fi
+  if [[ "$default_status" -ne 1 ]]; then
+    echo "session export test: the default gitleaks rules did not flag the beta-flag line (exit ${default_status})" >&2
+    exit 1
+  fi
+  if ! betas_log=$("$BASH" scripts/export-session.sh --tool claude --batch 7 --input "$betas_input" --out-dir "$betas_dir" 2>&1) \
+    || [[ "$betas_log" != *"wrote="* ]]; then
+    echo "session export test: the beta-flag list did not export clean" >&2
+    printf '%s\n' "$betas_log" >&2
+    exit 1
+  fi
+
+  gk1='Zq7Lx2Rv'
+  gk2='9Tn4Wb6K'
+  gk3='c8Hm3Pd5'
+  gk4='Fs1Gy0Ja'
+  printf '{"type":"request","params":{%s},"note":"api_key = %s%s%s%s"}\n' "$betas_json" "$gk1" "$gk2" "$gk3" "$gk4" > "$keyed_input"
+  if keyed_log=$("$BASH" scripts/export-session.sh --tool claude --batch 7 --input "$keyed_input" --out-dir "$keyed_dir" 2>&1); then
+    echo "session export test: a generic API key next to the beta flags was exported" >&2
+    exit 1
+  fi
+  # The redaction scan passes first, so the exit comes from gitleaks.
+  if [[ "$keyed_log" != *"redaction scan: ok"* || -n "$(find "$keyed_dir" -mindepth 1 -print)" \
+    || "$(export_temps)" != "$temps_before" ]]; then
+    echo "session export test: the fake key did not fail at gitleaks, or a file was left behind" >&2
+    printf '%s\n' "$keyed_log" >&2
+    exit 1
+  fi
+
+  # The default rules must report exactly the given match, or the case does not
+  # reach the allowlist and proves nothing.
+  expect_default_match() {
+    : > "$cut_report"
+    env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML gitleaks dir "$2" --no-banner \
+      --report-format json --report-path "$cut_report" >/dev/null 2>&1 || true
+    python3 - "$cut_report" "$3" "$1" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    matches = [finding.get("Match") for finding in json.load(handle)]
+if matches != [sys.argv[2]]:
+    print("session export test: the default rules did not report {0} as expected".format(sys.argv[3]), file=sys.stderr)
+    sys.exit(1)
+PY
+  }
+  # A must-fail case: the repo config must still report the file (exit 1).
+  expect_repo_hit() {
+    local status
+    if gitleaks dir "$2" --no-banner --config .gitleaks.toml >/dev/null 2>&1; then
+      status=0
+    else
+      status=$?
+    fi
+    if [[ "$status" -ne 1 ]]; then
+      echo "session export test: $1 was not a hit with the repo config (exit ${status})" >&2
+      exit 1
+    fi
+  }
+
+  # gitleaks reads long files in chunks. A chunk that ends inside the flag name
+  # after the keyword flag cuts the match there, with no closing quote. Feed that
+  # exact match at the end of a file without a newline: the default rules must
+  # report it, and the repo config must pass it.
+  flag_a='oauth-2025-04-20'
+  flag_cut='juniper-cobalt-2025-'
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s' "$flag_a" "$flag_cut" > "$cut_input"
+  expect_default_match "the cut-off flag name" "$cut_input" "${flag_a}\",\"${flag_cut}"
+  if ! gitleaks dir "$cut_input" --no-banner --config .gitleaks.toml >/dev/null 2>&1; then
+    echo "session export test: the repo config flagged the cut-off beta flag" >&2
+    exit 1
+  fi
+  # The cut-off form must look like a flag name. A cut-off value with an
+  # uppercase letter is still a hit.
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s%s' "$flag_a" "$gk1" "$gk2" > "$cut_input"
+  expect_repo_hit "a cut-off mixed-case value" "$cut_input"
+  # The same holds for a value built like a flag name, so the lowercase-only
+  # pieces are tested on their own.
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","Juniper-Cobalt-2025-' "$flag_a" > "$cut_input"
+  expect_repo_hit "a cut-off flag-shaped value with uppercase letters" "$cut_input"
+
+  # A 40-character lowercase hex value, built from pieces so this file holds no
+  # literal of that shape.
+  hx1='f86d0818'
+  hx2='84c7d659'
+  hx3='a2feaa0c'
+  hx4='55ad015a'
+  hx5='3bf4f1bc'
+  hex40="${hx1}${hx2}${hx3}${hx4}${hx5}"
+  # On a long line with no whitespace, gitleaks cuts the chunk at byte 125,000.
+  # write_cut <file> <value> <n> puts the value right after the keyword flag,
+  # with its first n characters before the cut.
+  write_cut() {
+    python3 - "$1" "$flag_a" "$2" "$3" <<'PY'
+import sys
+
+path, flag, value, before = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+start = 125000 - before
+head = '{"type":"request","pad":"'
+tail = '","params":{"betas":["claude-code-20250219","' + flag + '","'
+line = head + "x" * (start - len(head) - len(tail)) + tail + value + '"]}}\n'
+if line.index(value) != start:
+    print("session export test: the value is not at byte {0}".format(start), file=sys.stderr)
+    sys.exit(1)
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write(line)
+PY
+  }
+  # The hex value with its first 20 characters before the cut: the default
+  # rules report the cut match, and the repo config must too.
+  write_cut "$case_input" "$hex40" 20
+  expect_default_match "the hex value cut at byte 125,000" "$case_input" "${flag_a}\",\"${hx1}${hx2}${hx3:0:4}"
+  expect_repo_hit "the hex value cut at byte 125,000" "$case_input"
+  # A raw newline right after the value: gitleaks drops it from the match, so
+  # the match also ends without a closing quote.
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s\n' "$flag_a" "$hex40" > "$case_input"
+  expect_default_match "the hex value before a newline" "$case_input" "${flag_a}\",\"${hex40}"
+  expect_repo_hit "the hex value before a newline" "$case_input"
+  # Each later piece of a cut-off flag name is letters only or digits only. A
+  # word, a hyphen, then letters and digits mixed, like a prefixed token, is
+  # still a hit when the cut leaves 12 of them, the most a piece may hold.
+  lw1='q7v3k9x2'
+  lw2='m4wz8r5t'
+  lw3='n6hbj3ps'
+  write_cut "$case_input" "key-${lw1}${lw2}${lw3}" 16
+  expect_default_match "a prefixed token cut 12 characters after its hyphen" "$case_input" "${flag_a}\",\"key-${lw1}${lw2:0:4}"
+  expect_repo_hit "a prefixed token cut 12 characters after its hyphen" "$case_input"
+  # The first piece holds at most 12 letters, and a later piece at most 12
+  # letters or 8 digits. One more than each limit is a hit, so raising any limit
+  # at all fails this test.
+  lt1='zqvkxmwr'
+  lt2='tnhbjpsy'
+  lt3='dlgcfoue'
+  dg1='82736451'
+  dg2='90516342'
+  write_cut "$case_input" "${lt1}${lt2:0:5}-${dg1}${dg2}" 22
+  expect_default_match "a first piece of 13 letters" "$case_input" "${flag_a}\",\"${lt1}${lt2:0:5}-${dg1}"
+  expect_repo_hit "a first piece of 13 letters" "$case_input"
+  write_cut "$case_input" "key-7-${lt1}${lt2}${lt3}" 19
+  expect_default_match "a later piece of 13 letters" "$case_input" "${flag_a}\",\"key-7-${lt1}${lt2:0:5}"
+  expect_repo_hit "a later piece of 13 letters" "$case_input"
+  write_cut "$case_input" "key-${dg1}${dg2}" 13
+  expect_default_match "a later piece of 9 digits" "$case_input" "${flag_a}\",\"key-${dg1}${dg2:0:1}"
+  expect_repo_hit "a later piece of 9 digits" "$case_input"
+  # Later pieces are lowercase, like the first one, including the one letter
+  # allowed after digits.
+  uc1='QvKxMwZr'
+  write_cut "$case_input" "key-${uc1}-20250719" 17
+  expect_default_match "an uppercase later piece" "$case_input" "${flag_a}\",\"key-${uc1}-2025"
+  expect_repo_hit "an uppercase later piece" "$case_input"
+  write_cut "$case_input" "key-${dg1}Q-${lt1}" 13
+  expect_default_match "an uppercase letter after digits" "$case_input" "${flag_a}\",\"key-${dg1}Q"
+  expect_repo_hit "an uppercase letter after digits" "$case_input"
+  # With a closing quote the first regex applies. It must not pass a mixed-case
+  # value, even one that ends in a date, or a lowercase hex value that does not
+  # end in a date.
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s%s%s%s-2025-07-21"]}}\n' "$flag_a" "$gk1" "$gk2" "$gk3" "$gk4" > "$case_input"
+  expect_repo_hit "a closed mixed-case value" "$case_input"
+  printf '{"type":"request","params":{"betas":["claude-code-20250219","%s","%s"]}}\n' "$flag_a" "$hex40" > "$case_input"
+  expect_repo_hit "a closed hex value with no date" "$case_input"
+  echo "session export test: beta-flag allowlist ok"
+else
+  echo "notice: gitleaks is not installed; skipping the beta-flag allowlist tests" >&2
 fi
 
 # diff.noprefix must not hide a staged home path. The scan forces a/ and b/ prefixes.

@@ -108,7 +108,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** CI gates, a redaction scan, a work log lint, and scripted session export. The hook runs the fast checks locally.
 - **Why:** A checklist is easy to skip. The scripts fail the commit and the PR when a guard breaks, and session files are redacted the same way every time.
 - **Agent's role:** The developer asked for these guards. The agent wrote the scripts, the workflow, the hook, and the export.
-- **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`
+- **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`, `597ff38`, `4d7c877`, `a126cf9`, `7731f6a`, `55a989d`, `3794a51`, `7d585b1`, `b2e3692`, `93012db`
 - **Looking back:** Too early to assess.
 
 ## Anything else
@@ -124,3 +124,6 @@ Permanent history slips, left as committed:
 - The commit on main that added the Claude Code review skill (`2c13339`) carries `Agent: Grok`, but Claude Code wrote it; kept as is because history is not rewritten.
 - `9bc9249` (pre-commit hook) implements D5 but has no `Decision: D5` trailer; kept as is.
 - Review-fix commits `32b8ef9` through `85fc26d` (10 commits) change D5's guards and carry no `Decision: D5` trailer. An earlier line about this was added in `fb1a264` and removed in `48acb8a`.
+- In some commits the `Decision:` trailer is followed by a platform-added `Co-authored-by` line, so it is not the last line; the anchored grep (`Decision: Dn$`) still finds them all.
+- `597ff38` and `2fe92a4` carry `Agent: claude-code` instead of `Agent: Claude Code`, a slip in the brief; not amended.
+- Correction to the trailer line added in `814e055`: in most `Decision:` commits the next line is `Agent:`, as AGENTS.md asks, and a platform-added `Co-authored-by` line may come after it. Only the batch 1 commits, which have no `Agent:` trailer, have `Co-authored-by` right after `Decision:`.

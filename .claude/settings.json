@@ -8,5 +8,18 @@
       "Bash(git rebase *)",
       "Bash(gh pr merge *)"
     ]
+  },
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; b=$(git config skillpath.batch) || exit 0; t=$(python3 -c \"import json,sys; print(json.load(sys.stdin).get('transcript_path') or '')\" 2>/dev/null) || exit 0; [ -n \"$b\" ] && [ -f \"$t\" ] || exit 0; mkdir -p var; { date -u '+== %Y-%m-%dT%H:%M:%SZ'; scripts/export-session.sh --tool claude --batch \"$b\" --input \"$t\"; s=$?; echo \"exit=$s\"; } >> var/session-export.log 2>&1; exit \"${s:-1}\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
   }
 }

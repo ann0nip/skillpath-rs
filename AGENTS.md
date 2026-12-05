@@ -76,6 +76,8 @@ cargo test
 
 Before pushing, run `scripts/check-redaction.sh` and `scripts/check-worklog.sh`. CI must be green before a PR is ready. Session logs go through `scripts/export-session.sh`; review the file by eye before committing it.
 
+A Claude Code SessionEnd hook in `.claude/settings.json` runs that export when a session ends. Turn it on with `git config skillpath.batch <batch>` (for example `2a`) and off with `git config --unset skillpath.batch`. `/clear` and `/resume` also end a session, so each of them writes an export too. The hook appends its output to `var/session-export.log`.
+
 ## Development Workflow
 
 1. Work on the batch branch.
