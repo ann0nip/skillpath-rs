@@ -108,7 +108,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** CI gates, a redaction scan, a work log lint, and scripted session export. The hook runs the fast checks locally.
 - **Why:** A checklist is easy to skip. The scripts fail the commit and the PR when a guard breaks, and session files are redacted the same way every time.
 - **Agent's role:** The developer asked for these guards. The agent wrote the scripts, the workflow, the hook, and the export.
-- **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`, `597ff38`, `4d7c877`, `a126cf9`, `7731f6a`, `55a989d`, `3794a51`, `7d585b1`, `b2e3692`, `93012db`, `48afe24`, `8ff7e25`, `39bcadd`, `89b6850`, `1cb02a1`, `b4ea8e5`, `27887b4`, `6420f62`
+- **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`, `597ff38`, `4d7c877`, `a126cf9`, `7731f6a`, `55a989d`, `3794a51`, `7d585b1`, `b2e3692`, `93012db`, `48afe24`, `8ff7e25`, `39bcadd`, `89b6850`, `1cb02a1`, `b4ea8e5`, `27887b4`, `6420f62`, `08d8e0e`
 - **Looking back:** The first backfill dry run found an account hash and an SSH signing key that no rule covered; 27887b4 and 6420f62 added rules.
 
 ## Anything else
