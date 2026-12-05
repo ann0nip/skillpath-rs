@@ -91,6 +91,13 @@ login_num='7654321'
 login_key='"login":"'
 login_sep='","id":'
 login_json="${login_key}${login_user}${login_sep}${login_num}"
+bs='\'
+dq='"'
+esc_q="${bs}${dq}"
+login_word='login'
+id_word='id'
+login_x='x'
+login_esc_json="${esc_q}${login_word}${esc_q}:${esc_q}${login_x}${esc_q},${esc_q}${id_word}${esc_q}:${login_num}"
 bcid_name='bcId'
 bcid_key="${bcid_name}="
 bcid_value="${bcid_key}abc"
@@ -653,4 +660,5 @@ expect_redaction_hit() {
 expect_redaction_hit "the agent query link" "$agent_qlink"
 expect_redaction_hit "the avatar url" "https://${avatar_host}${avatar_user}${avatar_num}?v=4"
 expect_redaction_hit "the login id" "$login_json"
+expect_redaction_hit "the escaped login id" "$login_esc_json"
 expect_redaction_hit "the agent path link" "$agent_link"
