@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Export one agent session to agent-sessions/YYYY-MM-DD_batch-<n>_<tool>.jsonl
 # and replace home paths, emails, ids, and token-shaped strings with placeholders.
-# Prefer --input. The Claude folder lookup is only a fallback.
+# The date is the session start in UTC, or --date. Prefer --input.
+# The Claude folder lookup is only a fallback.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
 usage() {
-  echo "usage: scripts/export-session.sh --tool <claude|cursor> --batch <setup|n|na> [--input <file>] [--out-dir <dir>] [--allow-no-gitleaks]" >&2
+  echo "usage: scripts/export-session.sh --tool <claude|cursor> --batch <setup|n|na> [--input <file>] [--out-dir <dir>] [--date <YYYY-MM-DD>] [--allow-no-gitleaks]" >&2
   echo "Prefer --input. Without it, --tool claude reads the newest jsonl in the Claude project folder." >&2
   exit 2
 }
@@ -16,7 +17,9 @@ tool=""
 batch=""
 input=""
 out_dir="agent-sessions"
+given_date=""
 allow_no_gitleaks=0
+max_bytes=${SKILLPATH_EXPORT_MAX_BYTES:-12000000}
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
@@ -36,6 +39,10 @@ while [[ "$#" -gt 0 ]]; do
       out_dir=${2:-}
       shift 2
       ;;
+    --date)
+      given_date=${2:-}
+      shift 2
+      ;;
     --allow-no-gitleaks)
       allow_no_gitleaks=1
       shift
@@ -51,6 +58,14 @@ if [[ "$tool" != "claude" && "$tool" != "cursor" ]]; then
 fi
 if [[ ! "$batch" =~ ^(setup|[0-9]+[a-z]?)$ ]]; then
   usage
+fi
+date_re='^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+if [[ -n "$given_date" ]] && [[ ! "$given_date" =~ $date_re ]]; then
+  usage
+fi
+if [[ ! "$max_bytes" =~ ^[1-9][0-9]*$ ]]; then
+  echo "export-session: SKILLPATH_EXPORT_MAX_BYTES must be a positive integer" >&2
+  exit 2
 fi
 
 if [[ -z "$input" ]]; then
@@ -81,7 +96,6 @@ if [[ ! -f "$input" ]]; then
   exit 1
 fi
 
-day=$(date -u +%Y-%m-%d)
 mkdir -p "$out_dir"
 # The export is built in var/, which is gitignored, and moved into the output
 # folder only after every check passes. A failed export leaves nothing, and an
@@ -102,6 +116,12 @@ if [[ -f var/redact-users.txt ]]; then
   extra_users_file="var/redact-users.txt"
 fi
 
+report_date=0
+if [[ -z "$given_date" ]]; then
+  report_date=1
+fi
+
+python_out=$(
 INPUT_PATH="$input" \
 OUTPUT_PATH="$out" \
 HOME_DIR="${HOME}" \
@@ -111,11 +131,13 @@ ACCOUNT_DASH="$account_dash" \
 HOST_NAME="$host_name" \
 EXTRA_IDS_FILE="$extra_ids_file" \
 EXTRA_USERS_FILE="$extra_users_file" \
+REPORT_DATE="$report_date" \
 python3 - <<'PY'
 import json
 import os
 import re
 import sys
+from datetime import datetime, timezone
 
 src = os.environ["INPUT_PATH"]
 dst = os.environ["OUTPUT_PATH"]
@@ -160,12 +182,61 @@ enc_re = re.compile(r"%2[Ff](?:Users|home)%2[Ff][A-Za-z0-9][^\s]*")
 path_re = re.compile(r"/(?:Users|home)/[A-Za-z0-9][^\s]*")
 # One dashed segment, or the account name after it has already become <user>.
 folder_re = re.compile(r"-(?:Users|home)-(?:[A-Za-z0-9._]+|<user>)-")
-agents_marker = "cursor.com/" + "agents/"
+# No trailing slash, so both /path and ?id= are agent links.
+agents_marker = "cursor.com/" + "agents"
 bcid_marker = "bc" + "Id="
 link_re = re.compile(
     r"(?:https?://)?\S*" + re.escape(agents_marker) + r"\S*"
     + r"|" + re.escape(bcid_marker) + r"\S*"
 )
+avatar_re = re.compile(r"avatars\.githubusercontent\.com/u/[0-9]+")
+login_id_re = re.compile(
+    r'("login"\s*:\s*"[^"]*"\s*,\s*"id"\s*:\s*)[0-9]+'
+    r"|"
+    r'(\\"login\\"\s*:\s*\\"[^\\"]*\\"\s*,\s*\\"id\\"\s*:\s*)[0-9]+'
+)
+timestamp_re = re.compile(r"^\d{4}-\d{2}-\d{2}T")
+report_date = os.environ.get("REPORT_DATE") == "1"
+earliest = None
+
+
+def consider(found):
+    global earliest
+    if earliest is None or found < earliest:
+        earliest = found
+
+
+def ms_to_utc_date(ms):
+    return datetime.fromtimestamp(ms // 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+
+
+def walk(value, key=None):
+    # Parsed values only. JSON text inside a string is not walked.
+    # A date string counts only under a timestamp key, so command output
+    # that starts with an ISO date does not set the file name.
+    if isinstance(value, str):
+        if key == "timestamp" and timestamp_re.match(value):
+            consider(value[:10])
+        return
+    # bool is a subclass of int. A flag is not a millisecond timestamp.
+    if type(value) is int:
+        if key == "started_at_ms":
+            consider(ms_to_utc_date(value))
+        return
+    if isinstance(value, dict):
+        for item_key, item in value.items():
+            walk(item, item_key)
+        return
+    if isinstance(value, list):
+        for item in value:
+            walk(item)
+
+
+def replace_login_id(match):
+    prefix = match.group(1)
+    if prefix is None:
+        prefix = match.group(2)
+    return prefix + "<id>"
 
 
 def replace_user(text, needle):
@@ -176,6 +247,8 @@ def replace_user(text, needle):
 
 def redact_text(text):
     text = link_re.sub("<link>", text)
+    text = avatar_re.sub("avatars.githubusercontent.com/u/<id>", text)
+    text = login_id_re.sub(replace_login_id, text)
     text = secret_re.sub("<secret>", text)
     text = email_re.sub("<email>", text)
     text = bc_re.sub("<id>", text)
@@ -243,6 +316,8 @@ with open(dst, "w", encoding="utf-8", newline="\n") as handle:
                 file=sys.stderr,
             )
             sys.exit(1)
+        if report_date:
+            walk(obj)
         encoded = json.dumps(redact(obj), ensure_ascii=False, separators=(",", ":"))
         json.loads(encoded)
         handle.write(encoded + "\n")
@@ -251,7 +326,20 @@ with open(dst, "w", encoding="utf-8", newline="\n") as handle:
 if written == 0:
     print("export-session: input had no JSON lines", file=sys.stderr)
     sys.exit(1)
+if report_date and earliest is not None:
+    print(earliest)
 PY
+) || exit $?
+
+if [[ -n "$given_date" ]]; then
+  day=$given_date
+else
+  day=${python_out//[[:space:]]/}
+  if [[ -z "$day" ]]; then
+    day=$(date -u +%Y-%m-%d)
+    echo "export-session: no session timestamp; using today's date." >&2
+  fi
+fi
 
 python3 - "$out" <<'PY'
 import json
@@ -276,6 +364,13 @@ for line_no, line in enumerate(parts, start=1):
         )
         sys.exit(1)
 PY
+
+out_bytes=$(wc -c < "$out")
+out_bytes=${out_bytes//[[:space:]]/}
+if [[ "$out_bytes" -gt "$max_bytes" ]]; then
+  echo "export-session: output is ${out_bytes} bytes, over the ${max_bytes}-byte limit. Split the input at a line boundary." >&2
+  exit 1
+fi
 
 "$BASH" scripts/check-redaction.sh "$out"
 

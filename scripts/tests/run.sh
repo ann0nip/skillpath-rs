@@ -76,7 +76,30 @@ host_name=$(hostname -s 2>/dev/null || hostname)
 repo_root=$(pwd -P)
 agents_host='cursor.com/'
 agents_path='agents/'
+agents_name='agents'
+qmark='?'
+id_key='id='
 agent_link="${agents_host}${agents_path}abc"
+agent_qlink="${agents_host}${agents_name}${qmark}${id_key}abc"
+agent_qmark="${agents_name}${qmark}${id_key}"
+avatar_host='avatars.githubusercontent.com'
+avatar_user='/u/'
+avatar_num='1234567'
+avatar_hit="${avatar_user}${avatar_num}"
+login_user='octo'
+login_num='7654321'
+login_key='"login":"'
+login_sep='","id":'
+login_json="${login_key}${login_user}${login_sep}${login_num}"
+bs='\'
+dq='"'
+esc_q="${bs}${dq}"
+login_word='login'
+id_word='id'
+login_x='x'
+login_esc_json="${esc_q}${login_word}${esc_q}:${esc_q}${login_x}${esc_q},${esc_q}${id_word}${esc_q}:${login_num}"
+login_spaced=$(printf '%s": "%s",\n  "%s": %s' "${dq}${login_word}" "$login_user" "$id_word" "$login_num")
+login_esc_spaced=$(printf '%s: %s,\n  %s: %s' "${esc_q}${login_word}${esc_q}" "${esc_q}${login_x}${esc_q}" "${esc_q}${id_word}${esc_q}" "$login_num")
 bcid_name='bcId'
 bcid_key="${bcid_name}="
 bcid_value="${bcid_key}abc"
@@ -87,11 +110,11 @@ dashed_name="${dashed_head}-${dashed_tail}"
 printf '%s\n' "$extra_id" > "$extra_file"
 printf '%s\n' "$dashed_name" > "$users_file"
 
-python3 - "$fixture" "$work" "$token" "$account_name" "$account_dash" "$host_name" "$repo_root" "$extra_id" "$agent_link" "$bcid_value" "$dashed_name" <<'PY'
+python3 - "$fixture" "$work" "$token" "$account_name" "$account_dash" "$host_name" "$repo_root" "$extra_id" "$agent_link" "$bcid_value" "$dashed_name" "$agent_qlink" <<'PY'
 import json
 import sys
 
-src, dst, token, account, account_dash, host, repo, extra, agent_link, bcid_value, dashed_name = sys.argv[1:]
+src, dst, token, account, account_dash, host, repo, extra, agent_link, bcid_value, dashed_name, agent_qlink = sys.argv[1:]
 with open(src, encoding="utf-8", newline="\n") as handle:
     raw = handle.read().split("\n")
 if raw and raw[-1] == "":
@@ -103,6 +126,7 @@ replacements = (
     ("__REPO__", repo),
     ("__EXTRA_ID__", extra),
     ("__AGENT_LINK__", agent_link),
+    ("__AGENT_QLINK__", agent_qlink),
     ("__BCID__", bcid_value),
     ("__DASHED__", dashed_name),
 )
@@ -122,7 +146,12 @@ export_args=(--tool cursor --batch 0 --input "$work" --out-dir "$out_dir")
 if ! command -v gitleaks >/dev/null 2>&1; then
   export_args+=(--allow-no-gitleaks)
 fi
-"$BASH" scripts/export-session.sh "${export_args[@]}"
+export_log=$("$BASH" scripts/export-session.sh "${export_args[@]}" 2>&1)
+if [[ "$export_log" == *"no session timestamp"* ]]; then
+  echo "session export test: a dated session printed the no-timestamp notice" >&2
+  printf '%s\n' "$export_log" >&2
+  exit 1
+fi
 
 produced=$(ls -1 "$out_dir")
 if [[ "$(printf '%s\n' "$produced" | wc -l)" -ne 1 ]]; then
@@ -130,6 +159,11 @@ if [[ "$(printf '%s\n' "$produced" | wc -l)" -ne 1 ]]; then
   exit 1
 fi
 out="${out_dir}/${produced}"
+if [[ "$produced" != "2026-12-04_batch-0_cursor.jsonl" ]]; then
+  echo "session export test: expected the earliest session date in the file name" >&2
+  printf '%s\n' "$produced" >&2
+  exit 1
+fi
 
 # A second run must add a suffix instead of overwriting.
 "$BASH" scripts/export-session.sh "${export_args[@]}"
@@ -137,6 +171,11 @@ second=$(ls -1 "$out_dir" | wc -l)
 second=${second//[[:space:]]/}
 if [[ "$second" -ne 2 ]]; then
   echo "session export test: a second export overwrote the first" >&2
+  exit 1
+fi
+if ! ls -1 "$out_dir" | grep -qx '2026-12-04_batch-0_cursor_2.jsonl'; then
+  echo "session export test: the second export did not keep the session date" >&2
+  ls -1 "$out_dir" >&2
   exit 1
 fi
 
@@ -154,6 +193,40 @@ if "$BASH" scripts/export-session.sh --tool cursor --batch '1ab' --input "$work"
   exit 1
 fi
 
+# The file name is the earliest parsed timestamp, not the first line. --date wins.
+expect_named_export() {
+  local payload="$1"
+  local batch="$2"
+  local expected_name="$3"
+  local when="${4:-}"
+  local dir file name
+  dir=$(mktemp -d)
+  file=$(mktemp)
+  printf '%s\n' "$payload" > "$file"
+  name_args=(--tool cursor --batch "$batch" --input "$file" --out-dir "$dir")
+  if [[ -n "$when" ]]; then
+    name_args+=(--date "$when")
+  fi
+  if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+    name_args+=(--allow-no-gitleaks)
+  fi
+  "$BASH" scripts/export-session.sh "${name_args[@]}" >/dev/null
+  name=$(ls -1 "$dir")
+  rm -rf "$dir"
+  rm -f "$file"
+  if [[ "$name" != "$expected_name" ]]; then
+    echo "session export test: expected ${expected_name}" >&2
+    printf '%s\n' "$name" >&2
+    exit 1
+  fi
+}
+expect_named_export '{"started_at_ms":1764547199000}' 5 '2025-11-30_batch-5_cursor.jsonl'
+expect_named_export '{"started_at_ms":1764547200000}' 6 '2025-12-01_batch-6_cursor.jsonl'
+expect_named_export '{"outer":{"started_at_ms":1764547199000},"note":"{\"timestamp\":\"2020-01-01T00:00:00Z\"}","timestamp":"2026-12-05T00:00:00Z"}' 11 '2025-11-30_batch-11_cursor.jsonl'
+expect_named_export '{"started_at_ms":true,"timestamp":"2026-12-05T00:00:00Z"}' 12 '2026-12-05_batch-12_cursor.jsonl'
+expect_named_export '{"timestamp":"2026-12-05T00:00:01.000Z","toolUseResult":{"stdout":"2026-11-20T10:00:00Z","timestamp":"2026-12-05T12:00:00.000Z"}}' 13 '2026-12-05_batch-13_cursor.jsonl'
+expect_named_export '{"timestamp":"2026-12-04T23:59:59.000Z"}' 8 '2026-12-01_batch-8_cursor.jsonl' '2026-12-01'
+
 encoded=$(printf '%s' "$repo_root" | sed 's/[^A-Za-z0-9]/-/g')
 if [[ "$encoded" == *'/'* || "$encoded" == *'.'* || "$encoded" == *'_'* ]]; then
   echo "session export test: Claude folder encoding left a non-alphanumeric" >&2
@@ -163,7 +236,8 @@ fi
 python3 - "$out" "$home_path" "$user_path" "$email" "$uuid" "$session_id" "$token" \
   "$gho_token" "$node_mdq" "$node_ukg" "$extra_id" "$enc_users" "$enc_home" \
   "$folder_users" "$folder_home" "$account_name" "$account_dash" "$host_name" "$repo_root" \
-  "$agent_link" "$bcid_key" "$dashed_name" "$dashed_tail" <<'PY'
+  "$agent_link" "$bcid_key" "$dashed_name" "$dashed_tail" \
+  "$avatar_hit" "$login_num" "$agent_qmark" <<'PY'
 import json
 import sys
 
@@ -172,6 +246,7 @@ import sys
     gho_token, node_mdq, node_ukg, extra_id, enc_users, enc_home,
     folder_users, folder_home, account, account_dash, host, repo,
     agent_link, bcid_key, dashed_name, dashed_tail,
+    avatar_hit, login_num, agent_qmark,
 ) = sys.argv[1:]
 with open(path, encoding="utf-8", newline="\n") as handle:
     text = handle.read()
@@ -198,12 +273,15 @@ banned = [
     (bcid_key, "agent link parameter"),
     (dashed_name, "dashed account name"),
     ("-<path>-" + dashed_tail + "-", "dashed account tail"),
+    (avatar_hit, "avatar account id"),
+    (login_num, "login account id"),
+    (agent_qmark, "agent query link"),
 ]
 for item, label in banned:
     if item and item in text:
         print("session export test: {0} was not replaced".format(label), file=sys.stderr)
         sys.exit(1)
-for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "-<path>-", "-<path>-Documents-", "./src/main.rs"):
+for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "-<path>-", "-<path>-Documents-", "./src/main.rs", "/u/<id>"):
     if placeholder not in text:
         print("session export test: missing {0}".format(placeholder), file=sys.stderr)
         sys.exit(1)
@@ -213,7 +291,8 @@ if parts and parts[-1] == "":
 saw_separator = False
 for line in parts:
     obj = json.loads(line)
-    if ": " in line or ", " in line:
+    # Spaces inside a string are kept. Spaces after a separator are not.
+    if json.dumps(obj, ensure_ascii=False, separators=(",", ":")) != line:
         print("session export test: json was not compact", file=sys.stderr)
         sys.exit(1)
     content = obj.get("content", "")
@@ -224,6 +303,70 @@ if not saw_separator:
     sys.exit(1)
 print("session export test: ok")
 PY
+
+exact_size=$(wc -c < "$out")
+exact_size=${exact_size//[[:space:]]/}
+limit_dir=$(mktemp -d)
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  SKILLPATH_EXPORT_MAX_BYTES="$exact_size" "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$limit_dir" --allow-no-gitleaks >/dev/null
+else
+  SKILLPATH_EXPORT_MAX_BYTES="$exact_size" "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$limit_dir" >/dev/null
+fi
+limit_name=$(ls -1 "$limit_dir")
+rm -rf "$limit_dir"
+if [[ "$limit_name" != "2026-12-04_batch-0_cursor.jsonl" ]]; then
+  echo "session export test: the exact size limit rejected the fixture" >&2
+  printf '%s\n' "$limit_name" >&2
+  exit 1
+fi
+
+small=$((exact_size - 1))
+fail_limit_dir=$(mktemp -d)
+limit_status=0
+limit_log=$(SKILLPATH_EXPORT_MAX_BYTES="$small" "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$fail_limit_dir" 2>&1) || limit_status=$?
+if [[ "$limit_status" -ne 1 ]]; then
+  echo "session export test: one byte over the limit exited ${limit_status}" >&2
+  printf '%s\n' "$limit_log" >&2
+  rm -rf "$fail_limit_dir"
+  exit 1
+fi
+size_msg="export-session: output is ${exact_size} bytes, over the ${small}-byte limit. Split the input at a line boundary."
+if [[ "$limit_log" != *"$size_msg"* ]]; then
+  echo "session export test: the size limit message was missing" >&2
+  printf '%s\n' "$limit_log" >&2
+  rm -rf "$fail_limit_dir"
+  exit 1
+fi
+if [[ -n "$(find "$fail_limit_dir" -mindepth 1 -print)" ]]; then
+  echo "session export test: an over-limit export left a file" >&2
+  find "$fail_limit_dir" >&2
+  rm -rf "$fail_limit_dir"
+  exit 1
+fi
+rm -rf "$fail_limit_dir"
+if [[ "$(export_temps)" != "$temps_before" ]]; then
+  echo "session export test: an over-limit export left a temp file in var/" >&2
+  exit 1
+fi
+
+abc_dir=$(mktemp -d)
+abc_status=0
+SKILLPATH_EXPORT_MAX_BYTES=abc "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$abc_dir" >/dev/null 2>&1 || abc_status=$?
+if [[ "$abc_status" -ne 2 ]]; then
+  echo "session export test: a non-integer size limit exited ${abc_status}" >&2
+  rm -rf "$abc_dir"
+  exit 1
+fi
+if [[ -n "$(find "$abc_dir" -mindepth 1 -print)" ]]; then
+  echo "session export test: a non-integer size limit left a file" >&2
+  rm -rf "$abc_dir"
+  exit 1
+fi
+rm -rf "$abc_dir"
+if [[ "$(export_temps)" != "$temps_before" ]]; then
+  echo "session export test: a non-integer size limit left a temp file in var/" >&2
+  exit 1
+fi
 
 # Missing gitleaks fails closed unless the flag is passed, and leaves no file.
 bare_path="/usr/bin:/bin"
@@ -246,16 +389,54 @@ if [[ "$(export_temps)" != "$temps_before" ]]; then
 fi
 PATH="$bare_path" "$BASH" scripts/export-session.sh --tool cursor --batch 9 --input "$work" --out-dir "$out_dir" --allow-no-gitleaks >/dev/null
 
+reject_bad_date() {
+  local bad="$1"
+  local dir status
+  dir=$(mktemp -d)
+  status=0
+  "$BASH" scripts/export-session.sh --tool cursor --batch 0 --input "$work" --out-dir "$dir" --date "$bad" >/dev/null 2>&1 || status=$?
+  if [[ "$status" -ne 2 ]]; then
+    echo "session export test: --date ${bad} exited ${status}" >&2
+    rm -rf "$dir"
+    exit 1
+  fi
+  if [[ -n "$(find "$dir" -mindepth 1 -print)" ]]; then
+    echo "session export test: --date ${bad} left an output file" >&2
+    find "$dir" >&2
+    rm -rf "$dir"
+    exit 1
+  fi
+  rm -rf "$dir"
+  if [[ "$(export_temps)" != "$temps_before" ]]; then
+    echo "session export test: --date ${bad} left a temp file in var/" >&2
+    exit 1
+  fi
+}
+reject_bad_date '2026-13-01'
+reject_bad_date '2026-12-1'
+
 # A session with nothing to redact must exit 0 and print a zero count.
 printf '%s\n' '{"role":"user","content":"hello"}' > "$clean"
 clean_cmd=("$BASH" scripts/export-session.sh --tool cursor --batch 3 --input "$clean" --out-dir "$clean_dir")
 if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
   clean_cmd+=(--allow-no-gitleaks)
 fi
-clean_log=$("${clean_cmd[@]}")
+clean_log=$("${clean_cmd[@]}" 2>&1)
 if [[ "$clean_log" != *"<secret>: 0"* || "$clean_log" != *"wrote="* ]]; then
   echo "session export test: a clean session did not finish" >&2
   printf '%s\n' "$clean_log" >&2
+  exit 1
+fi
+if [[ "$clean_log" != *"export-session: no session timestamp; using today's date."* ]]; then
+  echo "session export test: a clean session did not print the no-timestamp notice" >&2
+  printf '%s\n' "$clean_log" >&2
+  exit 1
+fi
+today=$(date -u +%Y-%m-%d)
+clean_name=$(ls -1 "$clean_dir")
+if [[ "$clean_name" != "${today}_batch-3_cursor.jsonl" ]]; then
+  echo "session export test: clean session file was not named with today's UTC date" >&2
+  printf '%s\n' "$clean_name" >&2
   exit 1
 fi
 
@@ -464,3 +645,25 @@ if [[ "$noprefix_status" -eq 0 ]] || ! grep -q '^README.md:' "$noprefix_out"; th
   exit 1
 fi
 rm -f "$noprefix_out"
+
+expect_redaction_hit() {
+  local label="$1"
+  local contents="$2"
+  local file status
+  file=$(mktemp)
+  printf '%s\n' "$contents" > "$file"
+  status=0
+  "$BASH" scripts/check-redaction.sh "$file" >/dev/null 2>&1 || status=$?
+  rm -f "$file"
+  if [[ "$status" -ne 1 ]]; then
+    echo "session export test: ${label} exited ${status}" >&2
+    exit 1
+  fi
+}
+expect_redaction_hit "the agent query link" "$agent_qlink"
+expect_redaction_hit "the avatar url" "https://${avatar_host}${avatar_user}${avatar_num}?v=4"
+expect_redaction_hit "the login id" "$login_json"
+expect_redaction_hit "the escaped login id" "$login_esc_json"
+expect_redaction_hit "the spaced login id" "$login_spaced"
+expect_redaction_hit "the spaced escaped login id" "$login_esc_spaced"
+expect_redaction_hit "the agent path link" "$agent_link"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Scan tracked files for home paths, emails, Cursor session ids, and token-shaped
-# strings. Prints file:line for each hit and never prints the match itself.
+# Scan tracked files for home paths, emails, Cursor session ids, account ids,
+# and token-shaped strings. Prints file:line for each hit and never prints the match itself.
 # Cargo.lock is skipped. The only allow-listed content file is the synthetic
 # session fixture. Docs use /Users/<name> and example.com / example.org.
 # Bash 3.2: hits are a plain list, not an associative array.
@@ -19,9 +19,13 @@ gh_token='gh[opsru]_'
 example_com='@example.com'
 example_org='@example.org'
 agents_host='cursor.com/'
-agents_path='agents/'
+agents_name='agents'
 bcid_name='bcId'
 bcid_key="${bcid_name}="
+avatar_host='avatars.githubusercontent.com'
+avatar_user='/u/'
+login_word='login'
+id_word='id'
 
 home_pattern="${users_prefix}[A-Za-z0-9]|${home_prefix}[A-Za-z0-9]"
 # URL-encoded /Users/ and /home/ prefixes. The character class keeps this file free of a literal.
@@ -31,7 +35,12 @@ session_pattern="${bc_prefix}[0-9a-fA-F]{8}-"
 uuid_pattern='(^|[^0-9A-Fa-f])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}($|[^0-9A-Fa-f])'
 token_pattern="(^|[^A-Za-z0-9])(${sk_prefix}|${xai_prefix})[A-Za-z0-9_-]{20,}|(^|[^A-Za-z0-9])${gh_token}[A-Za-z0-9]{20,}|(^|[^A-Za-z0-9])${pat_prefix}[A-Za-z0-9_]{20,}"
 email_pattern='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
-link_pattern="${agents_host}${agents_path}|${bcid_key}"
+link_pattern="${agents_host}${agents_name}[/?]|${bcid_key}"
+avatar_pattern="${avatar_host}${avatar_user}[0-9]+"
+# Optional whitespace around ":" and after ",". A newline plus indentation counts.
+sp='[[:space:]]*'
+login_id_pattern="\"${login_word}\"${sp}:${sp}\"[^\"]*\"${sp},${sp}\"${id_word}\"${sp}:${sp}[0-9]+"
+login_id_esc_pattern="\\\\\"${login_word}\\\\\"${sp}:${sp}\\\\\"[^\\\\\"]*\\\\\"${sp},${sp}\\\\\"${id_word}\\\\\"${sp}:${sp}[0-9]+"
 
 # Keep this list small. Docs are not skipped: their examples are written so the
 # patterns do not match. Only the synthetic fixture holds real-looking samples.
@@ -68,6 +77,27 @@ scan_pattern() {
   done <<EOF
 $out
 EOF
+}
+
+# grep is line based, so a newline between the login and the id is invisible to
+# scan_pattern. Match each line and each pair of neighboring lines.
+scan_login_pattern() {
+  local file=$1
+  local pattern=$2
+  local prev="" lineno=0 row joined
+  while IFS= read -r row || [[ -n "$row" ]]; do
+    lineno=$((lineno + 1))
+    if [[ "$row" =~ $pattern ]]; then
+      note_line "$file" "$lineno"
+    fi
+    if [[ -n "$prev" ]]; then
+      joined="${prev}"$'\n'"${row}"
+      if [[ "$joined" =~ $pattern ]]; then
+        note_line "$file" "$((lineno - 1))"
+      fi
+    fi
+    prev=$row
+  done < "$file"
 }
 
 scan_emails() {
@@ -108,6 +138,9 @@ scan_file() {
   scan_pattern "$file" "$uuid_pattern"
   scan_pattern "$file" "$token_pattern"
   scan_pattern "$file" "$link_pattern"
+  scan_pattern "$file" "$avatar_pattern"
+  scan_login_pattern "$file" "$login_id_pattern"
+  scan_login_pattern "$file" "$login_id_esc_pattern"
   scan_emails "$file"
 }
 
