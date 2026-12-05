@@ -2,6 +2,7 @@
 
 use anyhow::Context;
 use axum::{routing::get, Json, Router};
+use learning_path_service::config::{Config, LLM_API_KEY};
 use learning_path_service::SkillGraph;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -24,6 +25,13 @@ async fn health() -> Json<Value> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
+
+    let config = Config::from_env().context("invalid configuration")?;
+    if config.llm.is_configured() {
+        tracing::info!(model = %config.llm.model, "LLM configured");
+    } else {
+        tracing::warn!("LLM not configured ({LLM_API_KEY} is not set), running on rules");
+    }
 
     // Load and validate skills.json at startup
     let skill_graph =
