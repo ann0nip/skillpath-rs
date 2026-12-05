@@ -12,7 +12,7 @@ use std::num::NonZeroU16;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A clock the planner can be given. Tests use [`FixedClock`].
-pub trait Clock {
+pub trait Clock: Send + Sync {
     fn now(&self) -> DateTime<Utc>;
 
     fn today(&self) -> NaiveDate {
@@ -116,7 +116,7 @@ pub fn initial_revision(
     goal: &Goal,
     catalog: &Catalog,
     block_minutes: NonZeroU16,
-    clock: &impl Clock,
+    clock: &dyn Clock,
 ) -> Result<PlanRevision, PlanError> {
     let gap = skills_to_plan(profile, goal, catalog)?;
     let plan = plan(&gap, profile, catalog, block_minutes, clock.today())?;
@@ -134,7 +134,7 @@ pub fn complete_step(
     current: &PlanRevision,
     skill_id: SkillId,
     profile: &Profile,
-    clock: &impl Clock,
+    clock: &dyn Clock,
 ) -> Result<PlanRevision, PlanError> {
     let mut steps = current.plan.steps.clone();
     let Some(step) = steps.iter_mut().find(|step| step.skill_id == skill_id) else {
@@ -150,7 +150,7 @@ pub fn complete_step(
 }
 
 /// The first day the schedule may still use: the later of the stored anchor and today.
-fn schedule_from(anchor: NaiveDate, clock: &impl Clock) -> NaiveDate {
+fn schedule_from(anchor: NaiveDate, clock: &dyn Clock) -> NaiveDate {
     let today = clock.today();
     if anchor > today {
         anchor
@@ -166,7 +166,7 @@ fn schedule_from(anchor: NaiveDate, clock: &impl Clock) -> NaiveDate {
 pub fn replan_missed_day(
     current: &PlanRevision,
     profile: &Profile,
-    clock: &impl Clock,
+    clock: &dyn Clock,
 ) -> Result<PlanRevision, PlanError> {
     let base = schedule_from(current.plan.anchor, clock);
     let anchor = next_study_day_after(base, profile.availability.days_per_week)?;
@@ -183,7 +183,7 @@ pub fn replan_goal(
     goal: &Goal,
     catalog: &Catalog,
     block_minutes: NonZeroU16,
-    clock: &impl Clock,
+    clock: &dyn Clock,
 ) -> Result<PlanRevision, PlanError> {
     let done: BTreeMap<SkillId, _> = current
         .plan
@@ -220,7 +220,7 @@ fn child(
     current: &PlanRevision,
     source: RevisionSource,
     plan: Plan,
-    clock: &impl Clock,
+    clock: &dyn Clock,
 ) -> PlanRevision {
     PlanRevision {
         id: RevisionId(current.id.0.saturating_add(1)),
@@ -239,6 +239,7 @@ mod tests {
     use crate::domain::plan::study_days_missed;
     use crate::domain::types::{Action, Availability};
     use chrono::{Datelike, Weekday};
+    use std::sync::Arc;
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).expect("date")
@@ -266,7 +267,7 @@ mod tests {
         .expect("catalog")
     }
 
-    fn web_plan(clock: &FixedClock, days: u8) -> (Catalog, Profile, PlanRevision) {
+    fn web_plan(clock: &dyn Clock, days: u8) -> (Catalog, Profile, PlanRevision) {
         let catalog = catalog();
         let profile = Profile {
             skills: Vec::new(),
@@ -488,6 +489,24 @@ mod tests {
             study_days_missed(date(2026, 12, 11), date(2026, 12, 14), 5).expect("count"),
             0
         );
+    }
+
+    #[test]
+    fn replan_functions_accept_a_shared_clock() {
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock::on(date(2026, 12, 7)));
+        let (catalog, profile, revision) = web_plan(clock.as_ref(), 7);
+        let missed = replan_missed_day(&revision, &profile, clock.as_ref()).expect("missed day");
+        let done = complete_step(&revision, SkillId(1), &profile, clock.as_ref()).expect("done");
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed =
+            replan_goal(&done, &profile, &tool, &catalog, block, clock.as_ref()).expect("goal");
+        assert_eq!(missed.source, RevisionSource::Replan);
+        assert!(changed
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.skill_id == SkillId(1) && step.done));
     }
 
     #[test]
