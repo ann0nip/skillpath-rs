@@ -171,7 +171,7 @@ fn index_delta(new_index: usize, old_index: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::plan::{Block, Plan, Step};
+    use crate::domain::plan::{Block, Plan, Reason, Step};
     use crate::domain::types::{Action, Origin};
     use chrono::NaiveDate;
 
@@ -183,7 +183,7 @@ mod tests {
         Step {
             skill_id: SkillId(id),
             action,
-            reason: "because".to_string(),
+            reason: Reason::Scratch,
             minutes,
             blocks: vec![Block {
                 part: 1,

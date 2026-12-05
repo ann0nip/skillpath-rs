@@ -22,6 +22,45 @@ pub const SKIP_MINUTES: u16 = 0;
 /// Durations round up to this many minutes.
 pub const DURATION_ROUND_MINUTES: u16 = 5;
 
+/// Why a step has its action. The plan stores this; the UI renders it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reason {
+    MetGoal,
+    Fluent,
+    Working,
+    FullTransfer {
+        from: SkillId,
+        why: String,
+    },
+    PartialTransfer {
+        from: SkillId,
+        why: String,
+    },
+    Aware,
+    Scratch,
+    /// Prose from the advisor. The rules planner does not produce this.
+    Advisor {
+        text: String,
+    },
+}
+
+/// The sentence a page shows for `reason`. Transfer text names the source skill.
+pub fn render_reason(reason: &Reason, catalog: &Catalog) -> String {
+    match reason {
+        Reason::MetGoal => "Already at the level this goal needs.".to_string(),
+        Reason::Fluent => "Already fluent.".to_string(),
+        Reason::Working => "Already at a working level, so this is a review.".to_string(),
+        Reason::FullTransfer { from, why } => using("Review, using", catalog, *from, why),
+        Reason::PartialTransfer { from, why } => {
+            using("Learn, with a head start from", catalog, *from, why)
+        }
+        Reason::Aware => "Awareness is not enough yet, so this is a full lesson.".to_string(),
+        Reason::Scratch => "Learn from scratch.".to_string(),
+        Reason::Advisor { text } => text.clone(),
+    }
+}
+
 /// One slice of a step. `label` is "Part 1/3" and so on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Block {
@@ -40,7 +79,7 @@ impl Block {
 pub struct Step {
     pub skill_id: SkillId,
     pub action: Action,
-    pub reason: String,
+    pub reason: Reason,
     pub minutes: u16,
     pub blocks: Vec<Block>,
     /// Leading blocks that are finished. The next block to study is `done_blocks + 1`.
@@ -99,7 +138,7 @@ pub struct Plan {
 struct Choice {
     action: Action,
     partial: bool,
-    reason: String,
+    reason: Reason,
 }
 
 /// Scales `base_minutes` by the action's factor and rounds up to [`DURATION_ROUND_MINUTES`].
@@ -190,12 +229,12 @@ pub fn plan(
     let mut steps = Vec::with_capacity(order.len());
     for id in order {
         let Some(item) = gap.skills.iter().find(|item| item.skill_id == id) else {
-            continue;
+            return Err(PlanError::UnknownSkill(id));
         };
         let Some(meta) = catalog.meta(id) else {
             return Err(PlanError::UnknownSkill(id));
         };
-        let choice = choose(item, meta, catalog, profile);
+        let choice = choose(item, meta, profile);
         let minutes = duration_minutes(choice.action, meta.minutes, choice.partial);
         steps.push(Step {
             skill_id: id,
@@ -325,7 +364,7 @@ fn next_day(date: NaiveDate) -> Result<NaiveDate, PlanError> {
     date.checked_add_signed(one).ok_or(PlanError::DateOverflow)
 }
 
-fn choose(item: &GapItem, meta: &SkillMeta, catalog: &Catalog, profile: &Profile) -> Choice {
+fn choose(item: &GapItem, meta: &SkillMeta, profile: &Profile) -> Choice {
     let full = meta.transfers_from.iter().find(|transfer| {
         transfer.strength == Strength::Full && profile.level(transfer.from).is_known()
     });
@@ -340,21 +379,24 @@ fn choose(item: &GapItem, meta: &SkillMeta, catalog: &Catalog, profile: &Profile
         return Choice {
             action: Action::Skip,
             partial: false,
-            reason: "Already at the level this goal needs.".to_string(),
+            reason: Reason::MetGoal,
         };
     }
     if item.current == Level::Fluent {
         return Choice {
             action: Action::Skip,
             partial: false,
-            reason: "Already fluent.".to_string(),
+            reason: Reason::Fluent,
         };
     }
     if item.current >= Level::Working || full.is_some() {
         let reason = if let Some(transfer) = full {
-            using("Review, using", catalog, transfer.from, &transfer.why)
+            Reason::FullTransfer {
+                from: transfer.from,
+                why: transfer.why.clone(),
+            }
         } else {
-            "Already at a working level, so this is a review.".to_string()
+            Reason::Working
         };
         return Choice {
             action: Action::Review,
@@ -366,18 +408,16 @@ fn choose(item: &GapItem, meta: &SkillMeta, catalog: &Catalog, profile: &Profile
         return Choice {
             action: Action::Learn,
             partial: true,
-            reason: using(
-                "Learn, with a head start from",
-                catalog,
-                transfer.from,
-                &transfer.why,
-            ),
+            reason: Reason::PartialTransfer {
+                from: transfer.from,
+                why: transfer.why.clone(),
+            },
         };
     }
     let reason = if item.current == Level::Aware {
-        "Awareness is not enough yet, so this is a full lesson.".to_string()
+        Reason::Aware
     } else {
-        "Learn from scratch.".to_string()
+        Reason::Scratch
     };
     Choice {
         action: Action::Learn,
@@ -437,10 +477,13 @@ fn ordered(items: &[GapItem], catalog: &Catalog) -> Result<Vec<SkillId>, PlanErr
 
     if out.len() != ids.len() {
         let stuck = ids
-            .into_iter()
+            .iter()
             .find(|id| !out.contains(id))
-            .unwrap_or(SkillId(0));
-        return Err(PlanError::CyclicPrerequisites(stuck));
+            .or_else(|| ids.iter().next())
+            .copied();
+        if let Some(stuck) = stuck {
+            return Err(PlanError::CyclicPrerequisites(stuck));
+        }
     }
     Ok(out)
 }
@@ -757,7 +800,7 @@ mod tests {
             .expect("fluent target");
         assert_eq!(skip.action, Action::Skip);
         assert_eq!(skip.minutes, 0);
-        assert!(!skip.reason.is_empty());
+        assert_eq!(skip.reason, Reason::MetGoal);
         assert_eq!(skip.blocks.len(), 1);
         assert_eq!(skip.blocks[0].minutes, 0);
         assert_blocks_fit(&plan, 20);
@@ -809,7 +852,7 @@ mod tests {
 
     #[test]
     fn a_met_goal_skill_is_a_skip_below_fluent() {
-        let (_, plan) = planned(
+        let (catalog, plan) = planned(
             r#"[{"id":1,"name":"Aware","parent_id":null}]"#,
             r#"[{"id":1,"minutes":80,"requires":[],"transfers_from":[]}]"#,
             r#"[{"id":"g","name":"G","required":[{"skill_id":1,"level":"aware"}]}]"#,
@@ -821,8 +864,9 @@ mod tests {
         assert_eq!(plan.steps.len(), 1);
         assert_eq!(plan.steps[0].action, Action::Skip);
         assert_eq!(plan.steps[0].minutes, 0);
+        assert_eq!(plan.steps[0].reason, Reason::MetGoal);
         assert_eq!(
-            plan.steps[0].reason,
+            render_reason(&plan.steps[0].reason, &catalog),
             "Already at the level this goal needs."
         );
         assert_eq!(plan.total_minutes, 0);
@@ -843,7 +887,11 @@ mod tests {
             .expect("serde");
         assert_eq!(serde_step.action, Action::Skip);
         assert_eq!(serde_step.minutes, 0);
-        assert_eq!(serde_step.reason, "Already at the level this goal needs.");
+        assert_eq!(serde_step.reason, Reason::MetGoal);
+        assert_eq!(
+            render_reason(&serde_step.reason, &catalog),
+            "Already at the level this goal needs."
+        );
         let strict = crate::domain::gap::gap(&learner, goal, &catalog).expect("strict gap");
         assert!(strict
             .skills
@@ -876,7 +924,7 @@ mod tests {
             {"skill_id":12,"level":"working"},
             {"skill_id":13,"level":"fluent"}
         ]}]"#;
-        let (_, plan) = planned(
+        let (catalog, plan) = planned(
             skills,
             meta,
             goals,
@@ -894,13 +942,15 @@ mod tests {
         let full = step(11);
         assert_eq!(full.action, Action::Review);
         assert_eq!(full.minutes, 25);
-        assert!(full.reason.contains("The control flow already matches"));
-        assert!(full.reason.contains("Home"));
+        let full_reason = render_reason(&full.reason, &catalog);
+        assert!(matches!(full.reason, Reason::FullTransfer { .. }));
+        assert!(full_reason.contains("The control flow already matches"));
+        assert!(full_reason.contains("Home"));
 
         let partial = step(12);
         assert_eq!(partial.action, Action::Learn);
         assert_eq!(partial.minutes, 45);
-        assert!(partial.reason.contains("Only the shape carries over"));
+        assert!(render_reason(&partial.reason, &catalog).contains("Only the shape carries over"));
 
         // Working wins over a partial transfer: review at 35%, not a 75% learn.
         let working = step(13);
@@ -910,7 +960,7 @@ mod tests {
 
     #[test]
     fn an_unproven_transfer_source_does_not_shorten_the_step() {
-        let (_, plan) = planned(
+        let (catalog, plan) = planned(
             r#"[{"id":10,"name":"Home","parent_id":null},{"id":12,"name":"Partial","parent_id":null}]"#,
             r#"[
                 {"id":10,"minutes":30,"requires":[],"transfers_from":[]},
@@ -926,7 +976,11 @@ mod tests {
         );
         assert_eq!(plan.steps[0].action, Action::Learn);
         assert_eq!(plan.steps[0].minutes, 60);
-        assert_eq!(plan.steps[0].reason, "Learn from scratch.");
+        assert_eq!(plan.steps[0].reason, Reason::Scratch);
+        assert_eq!(
+            render_reason(&plan.steps[0].reason, &catalog),
+            "Learn from scratch."
+        );
     }
 
     #[test]
@@ -983,7 +1037,7 @@ mod tests {
             ]
         );
         let async_step = &plan.steps[6];
-        assert!(async_step.reason.contains("futures and the runtime"));
+        assert!(render_reason(&async_step.reason, &catalog).contains("futures and the runtime"));
         assert_eq!(plan.total_minutes, 660);
         assert_eq!(plan.eta, date(2026, 12, 21));
 

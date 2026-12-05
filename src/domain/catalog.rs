@@ -71,6 +71,12 @@ impl Catalog {
         self.skills.contains_key(&id)
     }
 
+    /// A skill id that exists in this catalog, or `None` when `id` is unknown.
+    pub fn skill_id(&self, id: u32) -> Option<SkillId> {
+        let id = SkillId(id);
+        self.contains(id).then_some(id)
+    }
+
     pub fn skill_name(&self, id: SkillId) -> Option<&str> {
         self.skills.get(&id).map(|skill| skill.name.as_str())
     }
@@ -105,15 +111,15 @@ impl Catalog {
 }
 
 fn parse_skills(raw: &str) -> Result<Vec<SkillRecord>, CatalogError> {
-    serde_json::from_str(raw).map_err(|err| CatalogError::SkillsJson(err.to_string()))
+    serde_json::from_str(raw).map_err(CatalogError::SkillsJson)
 }
 
 fn parse_meta(raw: &str) -> Result<Vec<SkillMeta>, CatalogError> {
-    serde_json::from_str(raw).map_err(|err| CatalogError::MetaJson(err.to_string()))
+    serde_json::from_str(raw).map_err(CatalogError::MetaJson)
 }
 
 fn parse_goals(raw: &str) -> Result<Vec<Goal>, CatalogError> {
-    serde_json::from_str(raw).map_err(|err| CatalogError::GoalsJson(err.to_string()))
+    serde_json::from_str(raw).map_err(CatalogError::GoalsJson)
 }
 
 fn index_skills(records: Vec<SkillRecord>) -> Result<BTreeMap<SkillId, SkillNode>, CatalogError> {
@@ -637,6 +643,19 @@ mod tests {
         let err = Catalog::from_strs("{", "[]", "[]").unwrap_err();
         assert_no_path(&err);
         assert!(matches!(err, CatalogError::SkillsJson(_)));
+        assert!(std::error::Error::source(&err).is_some());
+    }
+
+    #[test]
+    fn skill_id_rejects_an_unknown_number() {
+        let catalog = Catalog::from_strs(
+            &skill_json(&[(1, "A", None)]),
+            &meta_json(1, 30, "", ""),
+            &goal_json("g", &[1]),
+        )
+        .expect("catalog");
+        assert_eq!(catalog.skill_id(1).map(SkillId::get), Some(1));
+        assert_eq!(catalog.skill_id(9), None);
     }
 
     #[test]

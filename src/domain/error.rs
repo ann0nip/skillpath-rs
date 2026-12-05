@@ -3,16 +3,16 @@
 use super::types::{GoalId, RevisionId, SkillId};
 use thiserror::Error;
 
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Error)]
 pub enum CatalogError {
     #[error("skills data is not valid JSON: {0}")]
-    SkillsJson(String),
+    SkillsJson(#[source] serde_json::Error),
 
     #[error("skill metadata is not valid JSON: {0}")]
-    MetaJson(String),
+    MetaJson(#[source] serde_json::Error),
 
     #[error("goals data is not valid JSON: {0}")]
-    GoalsJson(String),
+    GoalsJson(#[source] serde_json::Error),
 
     #[error("duplicate skill {0}")]
     DuplicateSkill(SkillId),
@@ -82,6 +82,15 @@ pub enum CatalogError {
     #[error("skill {0} is reachable from a goal but has no curated metadata")]
     Uncurated(SkillId),
 }
+
+impl PartialEq for CatalogError {
+    fn eq(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+            && self.to_string() == other.to_string()
+    }
+}
+
+impl Eq for CatalogError {}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PlanError {

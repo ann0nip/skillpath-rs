@@ -8,7 +8,14 @@ use std::fmt;
 /// `u32`, not the string the design sketch showed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct SkillId(pub u32);
+pub struct SkillId(pub(in crate::domain) u32);
+
+impl SkillId {
+    /// The numeric id. Outside the domain, build one with `Catalog::skill_id`.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
 
 impl fmt::Display for SkillId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
