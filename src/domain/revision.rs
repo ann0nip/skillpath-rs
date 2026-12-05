@@ -10,7 +10,6 @@ use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A clock the planner can be given. Tests use [`FixedClock`].
 pub trait Clock: Send + Sync {
@@ -26,17 +25,26 @@ pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> DateTime<Utc> {
-        let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-            return DateTime::UNIX_EPOCH;
-        };
-        let Ok(seconds) = i64::try_from(elapsed.as_secs()) else {
-            return DateTime::UNIX_EPOCH;
-        };
-        DateTime::from_timestamp(seconds, elapsed.subsec_nanos()).unwrap_or(DateTime::UNIX_EPOCH)
+        Utc::now()
     }
 
     fn today(&self) -> NaiveDate {
-        Local::now().date_naive()
+        let local = Local::now();
+        let utc = local.with_timezone(&Utc);
+        let offset = TimeDelta::try_seconds(i64::from(local.offset().local_minus_utc()))
+            .unwrap_or(TimeDelta::zero());
+        local_date(utc, offset)
+    }
+}
+
+/// The calendar date of `utc` after adding `offset`.
+///
+/// `offset` is how far the local zone is from UTC. West of UTC is negative.
+/// An overflow keeps the UTC date.
+pub fn local_date(utc: DateTime<Utc>, offset: TimeDelta) -> NaiveDate {
+    match utc.checked_add_signed(offset) {
+        Some(local) => local.date_naive(),
+        None => utc.date_naive(),
     }
 }
 
@@ -60,13 +68,12 @@ impl FixedClock {
         Self { now, today: date }
     }
 
-    /// `utc` read at `offset_east` (seconds east of UTC). UTC-3 is minus three hours.
+    /// `utc` read at `offset_east` from UTC. UTC-3 is a delta of minus three hours.
     pub fn at_offset(utc: DateTime<Utc>, offset_east: TimeDelta) -> Self {
-        let today = match utc.checked_add_signed(offset_east) {
-            Some(local) => local.date_naive(),
-            None => utc.date_naive(),
-        };
-        Self { now: utc, today }
+        Self {
+            now: utc,
+            today: local_date(utc, offset_east),
+        }
     }
 }
 
@@ -545,6 +552,21 @@ mod tests {
         let now = SystemClock.now();
         assert!(now >= DateTime::UNIX_EPOCH);
         assert_eq!(SystemClock.today(), Local::now().date_naive());
+    }
+
+    #[test]
+    fn local_date_applies_the_zone_offset() {
+        // 21:00 on Dec 7 in UTC-3 is 00:00 UTC on Dec 8.
+        let utc = Utc
+            .with_ymd_and_hms(2026, 12, 8, 0, 0, 0)
+            .single()
+            .expect("utc instant");
+        let offset = TimeDelta::try_hours(-3).expect("offset");
+        assert_eq!(local_date(utc, offset), date(2026, 12, 7));
+        assert_eq!(
+            FixedClock::at_offset(utc, offset).today(),
+            date(2026, 12, 7)
+        );
     }
 
     #[test]
