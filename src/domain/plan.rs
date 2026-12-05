@@ -133,6 +133,9 @@ fn scale(minutes: u16, numerator: u32, denominator: u32) -> u16 {
 }
 
 /// Splits a step into blocks of at most `block_minutes`. A step always has one block.
+///
+/// `block_minutes` is already the smaller of the configured length and the
+/// minutes available in a study day.
 pub fn blocks(minutes: u16, block_minutes: NonZeroU16) -> Vec<Block> {
     let size = block_minutes.get();
     if minutes == 0 {
@@ -182,6 +185,7 @@ pub fn plan(
     block_minutes: NonZeroU16,
     anchor: NaiveDate,
 ) -> Result<Plan, PlanError> {
+    let block_minutes = capped_block(block_minutes, &profile.availability)?;
     let order = ordered(&gap.skills, catalog)?;
     let mut steps = Vec::with_capacity(order.len());
     for id in order {
@@ -222,6 +226,16 @@ pub(crate) fn finalize(
         anchor,
         eta,
     })
+}
+
+/// No block is longer than the configured length or the minutes in a study day.
+fn capped_block(
+    configured: NonZeroU16,
+    availability: &Availability,
+) -> Result<NonZeroU16, PlanError> {
+    validate_availability(availability)?;
+    let size = configured.get().min(availability.minutes_per_day);
+    NonZeroU16::new(size).ok_or(PlanError::NoDailyMinutes)
 }
 
 pub(crate) fn validate_availability(availability: &Availability) -> Result<(), PlanError> {
@@ -682,6 +696,26 @@ mod tests {
         let sum: u32 = plan.steps.iter().map(|step| u32::from(step.minutes)).sum();
         assert_eq!(plan.total_minutes, sum);
         assert_eq!(plan.remaining_minutes, sum);
+    }
+
+    #[test]
+    fn a_short_day_caps_each_block() {
+        let (_, plan) = planned(
+            r#"[{"id":1,"name":"Long","parent_id":null}]"#,
+            r#"[{"id":1,"minutes":50,"requires":[],"transfers_from":[]}]"#,
+            r#"[{"id":"g","name":"G","required":[{"skill_id":1,"level":"working"}]}]"#,
+            "g",
+            &profile(&[], 15, 5),
+            20,
+            date(2026, 12, 7),
+        );
+        let minutes: Vec<u16> = plan.steps[0]
+            .blocks
+            .iter()
+            .map(|block| block.minutes)
+            .collect();
+        assert_eq!(minutes, vec![15, 15, 15, 5]);
+        assert!(minutes.iter().all(|minutes| *minutes <= 15));
     }
 
     #[test]
