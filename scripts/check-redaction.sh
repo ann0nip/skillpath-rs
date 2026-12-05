@@ -37,8 +37,10 @@ token_pattern="(^|[^A-Za-z0-9])(${sk_prefix}|${xai_prefix})[A-Za-z0-9_-]{20,}|(^
 email_pattern='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
 link_pattern="${agents_host}${agents_name}[/?]|${bcid_key}"
 avatar_pattern="${avatar_host}${avatar_user}[0-9]+"
-login_id_pattern="\"${login_word}\":\"[^\"]*\",\"${id_word}\":[0-9]+"
-login_id_esc_pattern="\\\\\"${login_word}\\\\\":\\\\\"[^\\\\\"]*\\\\\",\\\\\"${id_word}\\\\\":[0-9]+"
+# Optional whitespace around ":" and after ",". A newline plus indentation counts.
+sp='[[:space:]]*'
+login_id_pattern="\"${login_word}\"${sp}:${sp}\"[^\"]*\"${sp},${sp}\"${id_word}\"${sp}:${sp}[0-9]+"
+login_id_esc_pattern="\\\\\"${login_word}\\\\\"${sp}:${sp}\\\\\"[^\\\\\"]*\\\\\"${sp},${sp}\\\\\"${id_word}\\\\\"${sp}:${sp}[0-9]+"
 
 # Keep this list small. Docs are not skipped: their examples are written so the
 # patterns do not match. Only the synthetic fixture holds real-looking samples.
@@ -75,6 +77,27 @@ scan_pattern() {
   done <<EOF
 $out
 EOF
+}
+
+# grep is line based, so a newline between the login and the id is invisible to
+# scan_pattern. Match each line and each pair of neighboring lines.
+scan_login_pattern() {
+  local file=$1
+  local pattern=$2
+  local prev="" lineno=0 row joined
+  while IFS= read -r row || [[ -n "$row" ]]; do
+    lineno=$((lineno + 1))
+    if [[ "$row" =~ $pattern ]]; then
+      note_line "$file" "$lineno"
+    fi
+    if [[ -n "$prev" ]]; then
+      joined="${prev}"$'\n'"${row}"
+      if [[ "$joined" =~ $pattern ]]; then
+        note_line "$file" "$((lineno - 1))"
+      fi
+    fi
+    prev=$row
+  done < "$file"
 }
 
 scan_emails() {
@@ -116,8 +139,8 @@ scan_file() {
   scan_pattern "$file" "$token_pattern"
   scan_pattern "$file" "$link_pattern"
   scan_pattern "$file" "$avatar_pattern"
-  scan_pattern "$file" "$login_id_pattern"
-  scan_pattern "$file" "$login_id_esc_pattern"
+  scan_login_pattern "$file" "$login_id_pattern"
+  scan_login_pattern "$file" "$login_id_esc_pattern"
   scan_emails "$file"
 }
 

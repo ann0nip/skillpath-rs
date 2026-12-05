@@ -191,9 +191,9 @@ link_re = re.compile(
 )
 avatar_re = re.compile(r"avatars\.githubusercontent\.com/u/[0-9]+")
 login_id_re = re.compile(
-    r'("login":"[^"]*","id":)[0-9]+'
+    r'("login"\s*:\s*"[^"]*"\s*,\s*"id"\s*:\s*)[0-9]+'
     r"|"
-    r'(\\"login\\":\\"[^\\"]*\\",\\"id\\":)[0-9]+'
+    r'(\\"login\\"\s*:\s*\\"[^\\"]*\\"\s*,\s*\\"id\\"\s*:\s*)[0-9]+'
 )
 timestamp_re = re.compile(r"^\d{4}-\d{2}-\d{2}T")
 report_date = os.environ.get("REPORT_DATE") == "1"

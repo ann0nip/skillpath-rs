@@ -98,6 +98,8 @@ login_word='login'
 id_word='id'
 login_x='x'
 login_esc_json="${esc_q}${login_word}${esc_q}:${esc_q}${login_x}${esc_q},${esc_q}${id_word}${esc_q}:${login_num}"
+login_spaced=$(printf '%s": "%s",\n  "%s": %s' "${dq}${login_word}" "$login_user" "$id_word" "$login_num")
+login_esc_spaced=$(printf '%s: %s,\n  %s: %s' "${esc_q}${login_word}${esc_q}" "${esc_q}${login_x}${esc_q}" "${esc_q}${id_word}${esc_q}" "$login_num")
 bcid_name='bcId'
 bcid_key="${bcid_name}="
 bcid_value="${bcid_key}abc"
@@ -289,7 +291,8 @@ if parts and parts[-1] == "":
 saw_separator = False
 for line in parts:
     obj = json.loads(line)
-    if ": " in line or ", " in line:
+    # Spaces inside a string are kept. Spaces after a separator are not.
+    if json.dumps(obj, ensure_ascii=False, separators=(",", ":")) != line:
         print("session export test: json was not compact", file=sys.stderr)
         sys.exit(1)
     content = obj.get("content", "")
@@ -661,4 +664,6 @@ expect_redaction_hit "the agent query link" "$agent_qlink"
 expect_redaction_hit "the avatar url" "https://${avatar_host}${avatar_user}${avatar_num}?v=4"
 expect_redaction_hit "the login id" "$login_json"
 expect_redaction_hit "the escaped login id" "$login_esc_json"
+expect_redaction_hit "the spaced login id" "$login_spaced"
+expect_redaction_hit "the spaced escaped login id" "$login_esc_spaced"
 expect_redaction_hit "the agent path link" "$agent_link"

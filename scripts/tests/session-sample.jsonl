@@ -14,4 +14,5 @@
 {"role":"user","content":"project -Users-__DASHED__-Documents-notes"}
 {"role":"tool","content":"avatar https://avatars.githubusercontent.com/u/1234567?v=4"}
 {"role":"tool","content":"{\"login\":\"octo\",\"id\":7654321}"}
+{"role":"tool","content":"{\"login\": \"octo\",\n  \"id\": 7654321}"}
 {"role":"user","content":"open __AGENT_QLINK__"}
