@@ -84,7 +84,7 @@ curl http://localhost:3000/health
 
 ```
 .
-├── skills.json          # Skill graph data (100 skills from starter kit)
+├── skills.json          # Skill graph (100 starter skills plus the Rust track)
 ├── src/
 │   ├── main.rs          # Axum server entry point
 │   ├── lib.rs           # Library root
@@ -100,10 +100,26 @@ curl http://localhost:3000/health
 
 ## Skills Data
 
-The service loads a graph of 100 skills from `skills.json`. Each skill has:
+The service loads `skills.json`. Each skill has exactly three fields:
 - `id`: Unique identifier
 - `name`: Skill name
 - `parent_id`: Optional parent. Hierarchy only, not a prerequisite tree. Prerequisites live in `skill_meta.json` (DESIGN_v2 §6.4).
+
+The first 100 entries are the starter-kit graph, unchanged and in the original order. The starter ids already run past 1000 (the highest is 1628), so the Rust track uses a free range starting at 2000. Those skills are the demo goal "TypeScript developer to Rust backend":
+
+| Id | Name | Parent |
+|---|---|---|
+| 2000 | Rust | — |
+| 2001 | Ownership | Rust |
+| 2002 | Borrowing | Rust |
+| 2003 | Lifetimes | Rust |
+| 2004 | Traits | Rust |
+| 2005 | Error handling | Rust |
+| 2006 | Async/await in Rust | Rust |
+| 2007 | Tokio | Rust |
+| 2008 | Axum | Rust |
+| 2009 | Serde | Rust |
+| 2010 | Cargo and testing | Rust |
 
 The skill graph validates all parent references at startup.
 
