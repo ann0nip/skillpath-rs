@@ -560,7 +560,7 @@ mod tests {
         for err in [
             LlmError::BadStatus { status: 400 },
             LlmError::BadStatus { status: 404 },
-            LlmError::BadStatus { status: 200 },
+            LlmError::NoCompletion,
             LlmError::KeyRejected,
         ] {
             let script = ScriptedLlm::steps(vec![
