@@ -1213,6 +1213,17 @@ expect_redaction_hit "a home name after a dot" "${home_prefix}.${fake}/y"
 expect_redaction_clean "the placeholders" "${session_head}_id ${session_head}_<id> ${users_prefix}<name> ${users_prefix}... ~/.claude/projects/<path> and -<path> alone"
 echo "session export test: temp path, session id and project folder scan ok"
 
+# The scan fails the remote session id the export replaces above, raw and as
+# JSON text inside a string, and passes the placeholder. Sixteen characters
+# after the prefix is a hit; fifteen is not.
+expect_redaction_hit "a bridgeSessionId value" "{${dq}bridgeSessionId${dq}:${dq}${remote_session}${dq}}"
+expect_redaction_hit "an escaped bridgeSessionId value" "{${content_key}:${dq}{${esc_q}bridgeSessionId${esc_q}:${esc_q}${remote_session}${esc_q}}${dq}}"
+expect_redaction_hit "a remote session id in text" "remote ${remote_session} done"
+expect_redaction_hit "the shortest remote session id" "remote ${remote_16} done"
+expect_redaction_clean "a remote session id one short" "remote ${remote_15} done"
+expect_redaction_clean "the remote session placeholder" "{${dq}bridgeSessionId${dq}:${dq}<id>${dq}} ${remote_head}_abc"
+echo "session export test: remote session id scan ok"
+
 # Every export above read the temp lists: the extra id and the dashed name
 # were replaced. The lists in var/ must be byte for byte what they were.
 for list in $dev_lists; do

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scan tracked files for home paths, macOS temp paths, Claude project folder
 # names, the name of the folder that holds the repo, emails, Cursor and Claude
-# session ids, account ids, account values, SSH public keys, signatures and
+# session ids, Claude Code remote session ids, account ids, account values, SSH public keys, signatures and
 # fingerprints, and token-shaped strings.
 # Prints file:line for each hit and never prints the match itself.
 # Cargo.lock is skipped. The only allow-listed content file is the synthetic
@@ -40,6 +40,7 @@ tmp_word='tmp'
 folders_word='folders'
 claude_word='claude'
 session_word='session'
+remote_word='cse'
 
 # A name after /Users/ or /home/: a letter, digit or underscore, after an
 # optional dot. /Users/<name> and /Users/... in docs are not hits.
@@ -48,6 +49,9 @@ home_pattern="${users_prefix}\\.?[A-Za-z0-9_]|${home_prefix}\\.?[A-Za-z0-9_]"
 temp_pattern="/${private_word}/(${tmp_word}|${var_word})/|/${var_word}/${folders_word}/|/${tmp_word}/${claude_word}-"
 # A Claude Code session id, as in a claude.ai/code link.
 claude_session_pattern="${session_word}_[A-Za-z0-9]{16,}"
+# A Claude Code remote session id, as in the bridgeSessionId of a
+# bridge-session record. Its suffix is the claude.ai/code session id.
+remote_session_pattern="${remote_word}_[A-Za-z0-9]{16,}"
 # A Claude project folder name is the repo path with every character that is
 # not a letter or digit written as "-". The export replaces the whole name. A
 # dashed home prefix, or the placeholder an older export left with the rest of
@@ -202,6 +206,7 @@ scan_file() {
   fi
   scan_pattern "$file" "$session_pattern"
   scan_pattern "$file" "$claude_session_pattern"
+  scan_pattern "$file" "$remote_session_pattern"
   scan_pattern "$file" "$uuid_pattern"
   scan_pattern "$file" "$token_pattern"
   scan_pattern "$file" "$link_pattern"
