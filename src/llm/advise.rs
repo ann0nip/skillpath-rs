@@ -1,3 +1,4 @@
+use std::fmt::{self, Write};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -131,9 +132,28 @@ impl<T> Task<T> {
     }
 }
 
-/// Semantic check for one task. The domain implements this in a later step.
+/// One problem a repair prompt lists.
+///
+/// [`RepairIssue::UnknownSkill`] is selected by variant. Its text is
+/// `skill {id} is not in the catalog`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepairIssue {
+    UnknownSkill(u32),
+    Other(String),
+}
+
+impl fmt::Display for RepairIssue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownSkill(id) => write!(f, "skill {id} is not in the catalog"),
+            Self::Other(text) => f.write_str(text),
+        }
+    }
+}
+
+/// Semantic check for one task. The path coach implements this.
 pub trait ProposalValidator<T>: Send + Sync {
-    fn validate(&self, proposal: &T) -> Result<(), Vec<String>>;
+    fn validate(&self, proposal: &T) -> Result<(), Vec<RepairIssue>>;
 }
 
 /// Propose, parse, validate, and at most one repair. Then the rules fallback.
@@ -254,10 +274,10 @@ fn failure_for(err: &LlmError, budget: &CallBudget) -> AdviceFailure {
     }
 }
 
-fn names_unknown_skill(problems: &[String]) -> bool {
+fn names_unknown_skill(problems: &[RepairIssue]) -> bool {
     problems
         .iter()
-        .any(|problem| problem.contains("is not in the catalog"))
+        .any(|problem| matches!(problem, RepairIssue::UnknownSkill(_)))
 }
 
 fn timeout_notice(limit: Option<Duration>, tries: Option<u32>) -> String {
@@ -334,32 +354,32 @@ fn from_model<T>(value: T) -> Advice<T> {
     }
 }
 
-fn interpret<T, V>(content: &str, validator: &V) -> Result<T, Vec<String>>
+fn interpret<T, V>(content: &str, validator: &V) -> Result<T, Vec<RepairIssue>>
 where
     T: DeserializeOwned,
     V: ProposalValidator<T> + ?Sized,
 {
-    let value =
-        parse_json_object(content).map_err(|err: ParseError| vec![err.message().to_owned()])?;
+    let value = parse_json_object(content)
+        .map_err(|err: ParseError| vec![RepairIssue::Other(err.message().to_owned())])?;
     match validator.validate(&value) {
         Ok(()) => Ok(value),
-        Err(problems) if problems.is_empty() => Err(vec!["the reply failed validation".to_owned()]),
+        Err(problems) if problems.is_empty() => Err(vec![RepairIssue::Other(
+            "the reply failed validation".to_owned(),
+        )]),
         Err(problems) => Err(problems),
     }
 }
 
-fn repair_user(original_user: &str, previous: &str, problems: &[String]) -> String {
+fn repair_user(original_user: &str, previous: &str, problems: &[RepairIssue]) -> String {
     let previous = clip(previous, REPLY_CLIP);
     let mut text = format!(
         "{original_user}\n\nThe previous reply could not be used.\nPrevious reply:\n{previous}\n\nFix these and reply with one JSON object only:\n"
     );
     if problems.is_empty() {
-        text.push_str("- the reply failed validation\n");
+        let _ = writeln!(text, "- the reply failed validation");
     } else {
         for problem in problems {
-            text.push_str("- ");
-            text.push_str(problem);
-            text.push('\n');
+            let _ = writeln!(text, "- {problem}");
         }
     }
     text
@@ -389,11 +409,14 @@ mod tests {
     struct Allow(u32);
 
     impl ProposalValidator<Sample> for Allow {
-        fn validate(&self, proposal: &Sample) -> Result<(), Vec<String>> {
+        fn validate(&self, proposal: &Sample) -> Result<(), Vec<RepairIssue>> {
             if proposal.id == self.0 {
                 Ok(())
             } else {
-                Err(vec![format!("unknown id {}", proposal.id)])
+                Err(vec![RepairIssue::Other(format!(
+                    "unknown id {}",
+                    proposal.id
+                ))])
             }
         }
     }
@@ -564,5 +587,53 @@ mod tests {
             AdviceFailure::UnknownSkill.notice(),
             "The agent named a skill that is not in the catalog. Nothing was changed."
         );
+    }
+
+    struct RejectUnknown;
+
+    impl ProposalValidator<Sample> for RejectUnknown {
+        fn validate(&self, proposal: &Sample) -> Result<(), Vec<RepairIssue>> {
+            Err(vec![RepairIssue::UnknownSkill(proposal.id)])
+        }
+    }
+
+    struct CatalogSentence;
+
+    impl ProposalValidator<Sample> for CatalogSentence {
+        fn validate(&self, _proposal: &Sample) -> Result<(), Vec<RepairIssue>> {
+            Err(vec![RepairIssue::Other(
+                "skill 9 is not in the catalog".to_owned(),
+            )])
+        }
+    }
+
+    #[test]
+    fn an_unknown_skill_issue_names_the_id() {
+        assert_eq!(
+            RepairIssue::UnknownSkill(999999).to_string(),
+            "skill 999999 is not in the catalog"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_skill_issue_is_not_a_bad_reply() {
+        let script = ScriptedLlm::always(Ok(LlmResponse::new("{\"id\":9}")));
+        let advice = run_task(&script, &RejectUnknown, sample_task(1)).await;
+        assert_eq!(advice.failure, Some(AdviceFailure::UnknownSkill));
+        assert_eq!(
+            advice.failure.expect("failure").notice(),
+            "The agent named a skill that is not in the catalog. Nothing was changed."
+        );
+        assert_eq!(script.calls(), 2);
+        let repair = &script.requests()[1].user;
+        assert!(repair.contains("skill 9 is not in the catalog"));
+    }
+
+    #[tokio::test]
+    async fn the_catalog_sentence_alone_stays_a_bad_reply() {
+        let script = ScriptedLlm::always(Ok(LlmResponse::new("{\"id\":9}")));
+        let advice = run_task(&script, &CatalogSentence, sample_task(1)).await;
+        assert_eq!(advice.failure, Some(AdviceFailure::BadReply));
+        assert_eq!(script.calls(), 2);
     }
 }

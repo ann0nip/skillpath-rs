@@ -38,7 +38,7 @@ The first command should list the commits for that decision. The second should s
 | Stack you built in | Rust |
 | Interface (API, CLI, UI, other) | Web UI (axum + askama + htmx) |
 | Coding agent(s) and model(s) | Cursor cloud agent (implementation); Claude Code (design and code review) |
-| LLM used in the agent feature | OpenAI-compatible client: local Ollama qwen2.5:7b for the demo, or OpenRouter or xAI; mock in tests |
+| LLM used in the agent feature | OpenAI-compatible client: OpenRouter x-ai/grok-4.20 for the demo; local Ollama for development and tests; mock in tests |
 | Extensions built, if any | None |
 
 ## Decisions
@@ -150,9 +150,23 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** The rules path renders first. The coach may only cheapen a step by one level, and only when a curated transfer comes from a skill the learner already knows. Rust checks the reply, allows one repair, then keeps the rules path. The learner presses Apply. The same OpenAI-compatible client can point at local Ollama, OpenRouter, or xAI. The demo model is local Ollama `qwen2.5:7b`, unless an OpenRouter key is used. This replaces D7's provider choice (xAI only; Ollama is dropped).
 - **Why:** Grounded, bounded, easy to show, and safe to fail. A bad reply cannot add steps or replace the plan.
 - **Agent's role:** The brief fixed the scope. The agent wired the coach into `/path`, the checks, and a notice for each failure. The developer runs the local model.
-- **Commits:** `7540725`, `2cdd499`, `42b68f8`, `7ef53a0`, `cd24c3c`, `0cc6379`, `9cf02f1`, `91d90fa`, `3770722`
+- **Commits:** `7540725`, `2cdd499`, `42b68f8`, `7ef53a0`, `cd24c3c`, `0cc6379`, `9cf02f1`, `91d90fa`, `3770722`, `738a34d`, `0d0f6ef`
 - **Looking back:** Too early to assess.
 - **Fallback:** Rules first, one repair, a typed notice per failure, an overall time limit, the banner read from the stack, and a chaos toggle that resets the breaker.
+
+---
+
+### D9. Demo provider is OpenRouter with an xAI model
+
+- **When:** day 3
+- **Area:** demo
+- **Context:** The recorded demo needs a hosted xAI model. The developer has an OpenRouter key and no direct xAI API key. The client in `src/llm/` already speaks this API.
+- **Options considered:** Keep local Ollama as the demo; call xAI directly; OpenRouter with an xAI model.
+- **Choice:** OpenRouter with `x-ai/grok-4.20`: `LLM_BASE_URL=https://openrouter.ai/api/v1`, `LLM_MODEL=x-ai/grok-4.20`, `LLM_API_KEY` from the environment. Local Ollama stays for development and tests. Mocks in tests stay unchanged. No key is stored in the repo, the logs, or the agent environment. This replaces D8's demo-provider sentence (local Ollama `qwen2.5:7b`, unless an OpenRouter key is used).
+- **Why:** The video needs a hosted xAI model, the developer has an OpenRouter key, and the client already speaks the OpenAI-compatible API. Compiled defaults stay `https://api.x.ai/v1` and `grok-4.20-0309-non-reasoning`. The id was taken from the OpenRouter models list on 2026-12-06 (canonical slug `x-ai/grok-4.20-20260309`). Confirm it before recording.
+- **Agent's role:** The brief fixed the provider. The developer confirms the model id and supplies the key only when recording.
+- **Commits:** `70302e3`, `8e6f7d9`, `2feb821`, `33df7ee`, `6451894`, `db764f7`
+- **Looking back:** Too early to assess.
 
 ---
 
