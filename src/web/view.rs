@@ -789,7 +789,11 @@ fn chrome(state: &AppState, title: &str, notice: Option<&str>) -> Chrome {
 }
 
 fn render(template: &impl Template) -> Result<String, AppError> {
-    template.render().map_err(|_| AppError::Render)
+    template.render().map_err(|_| {
+        // The renderer names the template file. Log the kind only.
+        tracing::error!(kind = "template", "the page could not be rendered");
+        AppError::Render
+    })
 }
 
 fn page(status: StatusCode, body: String) -> Response {
