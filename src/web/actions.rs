@@ -125,19 +125,15 @@ pub fn save_availability(state: &AppState, form: AvailabilityForm) -> Result<App
     let block = state.config.block_minutes;
     let clock = state.clock.clone();
     state.store.edit(|memory| {
-        let schedule_changed = match memory.profile.as_ref() {
-            Some(profile) => {
-                profile.availability.minutes_per_day != availability.minutes_per_day
-                    || profile.availability.days_per_week != availability.days_per_week
-            }
-            None => return Err(AppError::Form("Save a profile first.")),
-        };
-        {
+        let schedule_changed = {
             let Some(profile) = memory.profile.as_mut() else {
                 return Err(AppError::Form("Save a profile first."));
             };
+            let changed = profile.availability.minutes_per_day != availability.minutes_per_day
+                || profile.availability.days_per_week != availability.days_per_week;
             profile.availability = availability;
-        }
+            changed
+        };
         // A target date does not change the schedule. Re-planning it would
         // record an empty revision and stale every other open form.
         if memory.log.is_none() || !schedule_changed {

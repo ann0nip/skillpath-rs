@@ -368,6 +368,44 @@ async fn unchanged_availability_does_not_record_a_revision() {
 }
 
 #[tokio::test]
+async fn changing_only_days_per_week_records_a_revision() {
+    let dir = fresh_dir();
+    let app = test_app(&dir);
+    typescript_profile(&app).await;
+    build(&app).await;
+    let home = read(&app, "/").await;
+    let id = revision_id(&home);
+    assert_eq!(revisions(&dir), 1);
+
+    let (status, _, location) = send(
+        &app,
+        post(
+            "/profile/availability",
+            "minutes_per_day=60&days_per_week=4",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/path"));
+    assert_eq!(revisions(&dir), 2);
+    let after_days = revision_id(&read(&app, "/").await);
+    assert_ne!(after_days, id);
+
+    let (status, _, location) = send(
+        &app,
+        post(
+            "/profile/availability",
+            "minutes_per_day=30&days_per_week=4",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/path"));
+    assert_eq!(revisions(&dir), 3);
+    assert_ne!(revision_id(&read(&app, "/").await), after_days);
+}
+
+#[tokio::test]
 async fn saving_availability_replans_before_done() {
     let dir = fresh_dir();
     let app = test_app(&dir);

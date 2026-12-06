@@ -96,6 +96,7 @@ No absolute paths, emails, hostnames, account IDs, session IDs or tokens in any 
 ## Architecture Notes
 
 - `src/domain/`: `Catalog` from the embedded JSON, gap analysis, planning, revisions, and diff
+- `src/web/`: profile, gap, path, and today
 - `src/llm/`: OpenAI-compatible client, Timeout, Retry, Breaker, Chaos, a tolerant parser, and the agent loop
 - No `PathPlanner` trait. Deterministic core (`gap`, `plan`, `blocks`, `PlanRevision`, one semantic `diff`) and the `Llm` advisor (Timeout/Retry/Breaker/Chaos, deterministic fallback) are specified in `docs/design/DESIGN_v2.md` §4, §6, and §7. `docs/design/DESIGN_v2.1.md` wins where it conflicts.
 

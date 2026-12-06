@@ -14,7 +14,7 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 
 **Rules-only UI:** Profile, gap, learning path, and today. Saving a skill updates the gap and leaves the plan until you update it. No LLM calls.
 
-**Next:** The LLM advisor.
+**Next:** wiring the LLM advisor into the pages.
 
 ## Stack Choice
 

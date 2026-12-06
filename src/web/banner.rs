@@ -1,7 +1,7 @@
 //! The status line above every page.
 //!
 //! Step D maps the advisor's notice constants onto [`Status`]. The wording
-//! lives here, not in the templates.
+//! lives with the advisor, not in the templates.
 
 use crate::config::Config;
 
@@ -11,7 +11,7 @@ pub enum Status {
 }
 
 impl Status {
-    pub const LLM_NOT_CONFIGURED: &'static str = "LLM not configured, running on rules";
+    pub const LLM_NOT_CONFIGURED: &'static str = crate::llm::NOTICE_NOT_CONFIGURED;
 
     pub fn text(self) -> &'static str {
         match self {
