@@ -188,8 +188,15 @@ impl BreakerState {
                     *phase = Phase::Closed { consecutive };
                 }
             }
-            // A non-transport result means the provider answered, so the streak ends.
-            Err(_) => *phase = Phase::Closed { consecutive: 0 },
+            // A 429 is not transport, and it must not clear the streak:
+            // 5xx, 429, 5xx is two failures. A half-open trial that is not a
+            // transport failure did reach the provider, so the breaker closes.
+            Err(_) => match *phase {
+                Phase::Closed { .. } => {}
+                Phase::HalfOpen | Phase::Open { .. } => {
+                    *phase = Phase::Closed { consecutive: 0 };
+                }
+            },
         }
     }
 
@@ -459,6 +466,24 @@ mod tests {
         let next = breaker.complete(req()).await.unwrap();
         assert_eq!(next.content, "trial");
         assert_eq!(gate.calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn http_429_leaves_the_transport_streak() {
+        let script = ScriptedLlm::steps(vec![
+            Err(LlmError::Unavailable { status: 500 }),
+            Err(LlmError::Unavailable { status: 429 }),
+            Err(LlmError::Unavailable { status: 500 }),
+        ]);
+        let state = Arc::new(BreakerState::new(2, Duration::from_secs(60)));
+        let breaker = Breaker::new(script.clone(), Arc::clone(&state));
+        assert!(breaker.complete(req()).await.is_err());
+        assert!(!state.is_open());
+        assert!(breaker.complete(req()).await.is_err());
+        assert!(!state.is_open());
+        assert!(breaker.complete(req()).await.is_err());
+        assert!(state.is_open());
+        assert_eq!(script.calls(), 3);
     }
 
     #[tokio::test]
