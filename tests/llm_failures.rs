@@ -10,7 +10,7 @@ use learning_path_service::config::{
 };
 use learning_path_service::llm::{
     run_task, run_task_within, AdviceFailure, AdviceOrigin, Llm, LlmError, LlmRequest, LlmResponse,
-    LlmStack, ProposalValidator, ScriptedLlm, Task, TaskLimits, NOTICE_DEGRADED,
+    LlmStack, ProposalValidator, RepairIssue, ScriptedLlm, Task, TaskLimits, NOTICE_DEGRADED,
     NOTICE_KEY_REJECTED, NOTICE_NOT_CONFIGURED,
 };
 use serde::Deserialize;
@@ -23,11 +23,14 @@ struct Proposal {
 struct KnownIds(&'static [u32]);
 
 impl ProposalValidator<Proposal> for KnownIds {
-    fn validate(&self, proposal: &Proposal) -> Result<(), Vec<String>> {
+    fn validate(&self, proposal: &Proposal) -> Result<(), Vec<RepairIssue>> {
         if self.0.contains(&proposal.id) {
             Ok(())
         } else {
-            Err(vec![format!("unknown id {}", proposal.id)])
+            Err(vec![RepairIssue::Other(format!(
+                "unknown id {}",
+                proposal.id
+            ))])
         }
     }
 }
