@@ -6,7 +6,7 @@ Learning path service for the Proxify Agentic Engineering Hackathon "Go beyond y
 
 **Stack:** Rust (all 5 core capabilities MUST be implemented in idiomatic Rust)
 
-**Current status:** The domain core is in `src/domain` (`Catalog`, gap, plan, revisions). `main` loads that catalog and serves `/health`. The rules-only UI and the LLM advisor are later batches.
+**Current status:** The domain core is in `src/domain` (`Catalog`, gap, plan, revisions). `main` loads that catalog and serves `/health`. The LLM advisor is in `src/llm/` (client, decorators, parser, and the agent loop) and is not wired into the pages yet. The rules-only UI is a later batch.
 
 Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
 
