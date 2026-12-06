@@ -4,7 +4,7 @@ use super::catalog::Catalog;
 use super::diff::{diff, PlanDiff};
 use super::error::PlanError;
 use super::gap::{force_skills, skills_to_plan};
-use super::plan::{finalize, next_study_day_after, plan, Plan};
+use super::plan::{finalize, is_study_day, next_study_day_after, plan, Plan};
 use super::types::{Goal, GoalId, Profile, RevisionId, RevisionSource, SkillId};
 use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Utc};
 use serde::de::Error as _;
@@ -306,10 +306,11 @@ fn schedule_from(anchor: NaiveDate, clock: &dyn Clock) -> NaiveDate {
 
 /// Whether "Can't today" may still push this plan.
 ///
-/// Once the anchor is after `today`, [`replan_missed_day`] rejects another
-/// push. The page asks this instead of deciding in the template.
-pub fn missed_day_available(plan: &Plan, today: NaiveDate) -> bool {
-    plan.anchor <= today
+/// The anchor must still be today or earlier, and `today` must be a study
+/// day. A weekend push would record an empty revision. The page asks this
+/// instead of deciding in the template.
+pub fn missed_day_available(plan: &Plan, today: NaiveDate, days_per_week: u8) -> bool {
+    plan.anchor <= today && is_study_day(today, days_per_week)
 }
 
 /// "Can't today": the same steps, scheduled from the next study day.
@@ -321,6 +322,9 @@ pub fn replan_missed_day(
     profile: &Profile,
     clock: &dyn Clock,
 ) -> Result<PlanRevision, PlanError> {
+    if !is_study_day(clock.today(), profile.availability.days_per_week) {
+        return Err(PlanError::NotAStudyDay);
+    }
     if current.plan.anchor > clock.today() {
         return Err(PlanError::PlanStartsAfterToday);
     }
@@ -356,18 +360,16 @@ pub fn replan_goal(
         .map(|step| (step.skill_id, step.clone()))
         .collect();
     let progressed_ids: BTreeSet<SkillId> = progressed.keys().copied().collect();
-    let desired = force_skills(
-        skills_to_plan(profile, goal, catalog)?,
-        &progressed_ids,
-        profile,
-        goal,
-        catalog,
-    );
+    let fresh = skills_to_plan(profile, goal, catalog)?;
+    let fresh_ids: BTreeSet<SkillId> = fresh.skills.iter().map(|item| item.skill_id).collect();
+    let desired = force_skills(fresh, &progressed_ids, profile, goal, catalog);
     let anchor = schedule_from(current.plan.anchor, clock);
     let mut planned = plan(&desired, profile, catalog, block_minutes, anchor)?;
     for step in &mut planned.steps {
         if let Some(previous) = progressed.get(&step.skill_id) {
+            let kept = !fresh_ids.contains(&step.skill_id);
             *step = previous.clone();
+            step.kept_from_previous_goal = kept;
         }
     }
     let plan = finalize(planned.steps, anchor, &profile.availability)?;
@@ -529,12 +531,77 @@ mod tests {
     fn cant_today_is_hidden_once_the_plan_starts_after_today() {
         let clock = FixedClock::on(date(2026, 12, 7));
         let (_, profile, revision) = web_plan(&clock, 7);
-        assert!(missed_day_available(&revision.plan, clock.today()));
+        assert!(missed_day_available(
+            &revision.plan,
+            clock.today(),
+            profile.availability.days_per_week
+        ));
         let later = date(2026, 12, 9);
-        assert!(missed_day_available(&revision.plan, later));
+        assert!(missed_day_available(
+            &revision.plan,
+            later,
+            profile.availability.days_per_week
+        ));
         let once = replan_missed_day(&revision, &profile, &clock).expect("first push");
-        assert!(!missed_day_available(&once.plan, clock.today()));
+        assert!(!missed_day_available(
+            &once.plan,
+            clock.today(),
+            profile.availability.days_per_week
+        ));
         assert!(once.plan.anchor > clock.today());
+    }
+
+    #[test]
+    fn cant_today_is_not_offered_on_a_weekend() {
+        let saturday = FixedClock::on(date(2026, 12, 5));
+        assert_eq!(saturday.today().weekday(), Weekday::Sat);
+        let (_, profile, revision) = web_plan(&saturday, 5);
+        assert_eq!(revision.plan.anchor, saturday.today());
+        assert!(!missed_day_available(
+            &revision.plan,
+            saturday.today(),
+            profile.availability.days_per_week
+        ));
+        let err = replan_missed_day(&revision, &profile, &saturday).expect_err("weekend");
+        assert_eq!(err, PlanError::NotAStudyDay);
+        assert_eq!(revision.plan.anchor, saturday.today());
+    }
+
+    #[test]
+    fn a_dropped_step_with_progress_is_marked_kept() {
+        let clock = FixedClock::on(date(2026, 12, 7));
+        let (catalog, profile, revision) = web_plan(&clock, 7);
+        assert!(revision
+            .plan
+            .steps
+            .iter()
+            .all(|step| !step.kept_from_previous_goal));
+        let done = complete_block(&revision, SkillId(1), 1, &profile, &clock).expect("block");
+        let tool = catalog.goal("tool").expect("tool").clone();
+        let block = NonZeroU16::new(20).expect("block");
+        let changed = replan_goal(&done, &profile, &tool, &catalog, block, &clock).expect("goal");
+        let kept = changed
+            .plan
+            .steps
+            .iter()
+            .find(|step| step.skill_id == SkillId(1))
+            .expect("kept ownership");
+        assert!(kept.kept_from_previous_goal);
+        assert!(changed
+            .plan
+            .steps
+            .iter()
+            .filter(|step| step.skill_id != SkillId(1))
+            .all(|step| !step.kept_from_previous_goal));
+
+        let json = serde_json::to_value(&changed.plan.steps[0]).expect("json");
+        let mut without = json;
+        without
+            .as_object_mut()
+            .expect("object")
+            .remove("kept_from_previous_goal");
+        let restored: crate::domain::plan::Step = serde_json::from_value(without).expect("default");
+        assert!(!restored.kept_from_previous_goal);
     }
 
     #[test]

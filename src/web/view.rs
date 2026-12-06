@@ -371,7 +371,7 @@ pub fn start(state: &AppState) -> Result<Response, AppError> {
     };
     let body = render(&ActionsTemplate {
         started: true,
-        show_cant: can_miss(state, latest),
+        show_cant: can_miss(state, latest, study_days(&snap)),
         revision_id: latest.id.0,
     })?;
     Ok(page(StatusCode::OK, body))
@@ -405,7 +405,7 @@ fn today_page(
     let next = next_block(&latest.plan);
     let actions = render(&ActionsTemplate {
         started: false,
-        show_cant: can_miss(state, latest),
+        show_cant: can_miss(state, latest, study_days(snap)),
         revision_id: latest.id.0,
     })?;
     let (
@@ -534,8 +534,16 @@ fn live_template(state: &AppState, error: Option<&str>) -> Result<LiveTemplate, 
     })
 }
 
-fn can_miss(state: &AppState, latest: &PlanRevision) -> bool {
-    missed_day_available(&latest.plan, state.clock.today()) && next_block(&latest.plan).is_some()
+fn study_days(snap: &super::store::Snapshot) -> u8 {
+    snap.profile
+        .as_ref()
+        .map(|profile| profile.availability.days_per_week)
+        .unwrap_or(5)
+}
+
+fn can_miss(state: &AppState, latest: &PlanRevision, days_per_week: u8) -> bool {
+    missed_day_available(&latest.plan, state.clock.today(), days_per_week)
+        && next_block(&latest.plan).is_some()
 }
 
 fn scratch_minutes(state: &AppState, profile: &Profile, goal: &Goal) -> Result<u32, AppError> {

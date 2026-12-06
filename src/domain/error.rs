@@ -109,6 +109,9 @@ pub enum PlanError {
     #[error("the plan already starts after today")]
     PlanStartsAfterToday,
 
+    #[error("today is not a study day")]
+    NotAStudyDay,
+
     #[error("hard prerequisites cycle through skill {0}")]
     CyclicPrerequisites(SkillId),
 

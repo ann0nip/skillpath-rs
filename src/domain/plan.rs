@@ -86,6 +86,10 @@ pub struct Step {
     pub done_blocks: u16,
     /// Planned steps are [`Origin::Rules`]. A later advisor can mark its own.
     pub origin: Origin,
+    /// The step stayed because an earlier goal had already been started.
+    /// Older saved plans omit the field and load as `false`.
+    #[serde(default)]
+    pub kept_from_previous_goal: bool,
 }
 
 impl Step {
@@ -244,6 +248,7 @@ pub fn plan(
             blocks: blocks(minutes, block_minutes),
             done_blocks: 0,
             origin: Origin::Rules,
+            kept_from_previous_goal: false,
         });
     }
     finalize(steps, anchor, &profile.availability)
@@ -353,7 +358,8 @@ pub fn study_days_missed(
     Ok(count)
 }
 
-fn is_study_day(date: NaiveDate, days_per_week: u8) -> bool {
+/// Monday-first. `days_per_week` of 5 is Monday through Friday.
+pub fn is_study_day(date: NaiveDate, days_per_week: u8) -> bool {
     date.weekday().num_days_from_monday() < u32::from(days_per_week)
 }
 

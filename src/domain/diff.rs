@@ -205,6 +205,7 @@ mod tests {
             }],
             done_blocks: 0,
             origin: Origin::Rules,
+            kept_from_previous_goal: false,
         }
     }
 
