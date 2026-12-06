@@ -2,7 +2,7 @@
 
 A learning path service: a developer's current skills and a goal in, a step-by-step path out. Built for the Proxify Agentic Engineering Hackathon challenge "Go beyond your stack", in Rust.
 
-A judge can run it from [Run locally](#run-locally). A coding agent should start at [Set up with an agent](#set-up-with-an-agent).
+A judge can run it from [Run locally](#run-locally). How the work was steered is in [How the agent was steered](#how-the-agent-was-steered). A coding agent should start at [Set up with an agent](#set-up-with-an-agent).
 
 ## Stack
 
@@ -139,6 +139,28 @@ scripts/check-worklog.sh
 ```
 
 CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scripts/check-redaction.sh` plus `scripts/check-worklog.sh` on macOS bash 3.2.
+
+## How the agent was steered
+
+The developer's home stack is TypeScript (D1 in `.worklog/README.md`).
+They do not write the Rust. A coding agent writes it.
+Claude Code, named in that file for design and code review, reviews each pull request against idiomatic Rust and the brief.
+
+Steps arrive as closed briefs.
+`docs/design/DESIGN_v2.md` records each batch as one pull request with a closed brief.
+
+A review fix is a new commit, and the body cites the review.
+`070a562` cites PR #14 re-review.
+`738a34d` cites that re-review's nit.
+`8e6f7d9` loads `.env` with `dotenvy::from_path_iter` and does not call `std::env::set_var`.
+
+Decisions live in `.worklog/README.md`, tagged with a `Decision: Dn` trailer.
+`scripts/check-worklog.sh` matches each Commits list to those trailers.
+
+`AGENTS.md` forbids rewriting history, requires the attribution trailers, and keeps secrets out of the tree.
+
+CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `scripts/check-redaction.sh`, `scripts/check-worklog.sh`, and gitleaks.
+Session logs are under `agent-sessions/`.
 
 ## Set up with an agent
 
