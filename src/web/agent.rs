@@ -3,11 +3,10 @@
 
 use super::banner::STALE_NOTICE;
 use super::error::AppError;
-use super::store::Memory;
 use super::AppState;
 use crate::domain::{
     apply_adjustments, check_adjustments, Action, Adjustment, AdjustmentProblem, Catalog, Level,
-    Origin, Plan, PlanRevision, Profile, SkillId, SkillMeta, Strength,
+    Origin, Plan, Profile, SkillId, SkillMeta, Strength,
 };
 use crate::llm::{
     clip, run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task,
@@ -148,7 +147,7 @@ pub(super) async fn apply_proposal(
     let outcome = state
         .store
         .edit(|memory| {
-            let Some(latest) = tip(memory) else {
+            let Some(latest) = memory.latest() else {
                 return Ok(AgentApply::Stale);
             };
             if latest.id.0 != revision_id {
@@ -168,7 +167,7 @@ pub(super) async fn apply_proposal(
                 return Ok(AgentApply::Rejected);
             }
             let revision = apply_adjustments(
-                &latest,
+                latest,
                 &profile,
                 &proposal.adjustments,
                 &catalog,
@@ -193,10 +192,6 @@ fn stale() -> CoachOutcome {
     CoachOutcome {
         message: Some(STALE_NOTICE.to_owned()),
     }
-}
-
-fn tip(memory: &Memory) -> Option<PlanRevision> {
-    memory.log.as_ref()?.latest().cloned()
 }
 
 fn coach_task(catalog: &Catalog, profile: &Profile, plan: &Plan) -> Task<AgentReply> {
