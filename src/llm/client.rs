@@ -185,3 +185,137 @@ impl Llm for OpenAiCompat {
         Ok(LlmResponse::new(content))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::config::{Config, LLM_API_KEY, LLM_BASE_URL, LLM_RETRIES, LLM_TIMEOUT_MS};
+    use crate::llm::{LlmRequest, LlmStack};
+    use axum::extract::State;
+    use axum::response::IntoResponse;
+    use axum::routing::post;
+    use axum::Router;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const BAD_KEY: &str = r#"{"code":"invalid-argument","error":"Incorrect API key provided..."}"#;
+    const MARKER: &str = "provider-secret-body";
+    const OTHER_400: &str = r#"{"error":"malformed request"}"#;
+
+    struct LogWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for LogWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Clone)]
+    struct Probe {
+        hits: Arc<AtomicUsize>,
+        status: u16,
+        body: &'static str,
+    }
+
+    async fn reply(State(probe): State<Probe>) -> axum::response::Response {
+        probe.hits.fetch_add(1, Ordering::SeqCst);
+        let status = axum::http::StatusCode::from_u16(probe.status)
+            .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        (status, probe.body).into_response()
+    }
+
+    async fn serve(status: u16, body: &'static str) -> (String, Arc<AtomicUsize>) {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let probe = Probe {
+            hits: Arc::clone(&hits),
+            status,
+            body,
+        };
+        let app = Router::new()
+            .route("/v1/chat/completions", post(reply))
+            .with_state(probe);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}/v1"), hits)
+    }
+
+    fn stack_for(base: &str) -> LlmStack {
+        let config = Config::from_lookup(|name| match name {
+            LLM_API_KEY => Some("test-key".to_owned()),
+            LLM_BASE_URL => Some(base.to_owned()),
+            LLM_RETRIES => Some("1".to_owned()),
+            LLM_TIMEOUT_MS => Some("1000".to_owned()),
+            _ => None,
+        })
+        .unwrap();
+        LlmStack::from_config(&config).unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn logs_omit_provider_bodies_and_the_api_key() {
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let sink = Arc::clone(&buffer);
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || LogWriter(Arc::clone(&sink)))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let request = LlmRequest::new("system", "user");
+
+        let (base, _) = serve(400, BAD_KEY).await;
+        let _ = stack_for(&base).llm().complete(request.clone()).await;
+
+        let (base, _) = serve(400, OTHER_400).await;
+        let _ = stack_for(&base).llm().complete(request.clone()).await;
+
+        let (base, _) = serve(401, MARKER).await;
+        let _ = stack_for(&base).llm().complete(request.clone()).await;
+
+        let (base, _) = serve(429, MARKER).await;
+        let _ = stack_for(&base).llm().complete(request.clone()).await;
+
+        let (base, _) = serve(500, MARKER).await;
+        let _ = stack_for(&base).llm().complete(request.clone()).await;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let _ = stack_for(&format!("http://127.0.0.1:{port}/v1"))
+            .llm()
+            .complete(request)
+            .await;
+
+        let text = String::from_utf8(buffer.lock().unwrap_or_else(|p| p.into_inner()).clone())
+            .unwrap_or_default();
+        assert!(
+            text.contains("LLM request failed"),
+            "client failures were not logged"
+        );
+        assert!(
+            text.contains("could not be reached"),
+            "connection failure was not logged"
+        );
+        for secret in [
+            "test-key",
+            "Incorrect API key",
+            "invalid-argument",
+            BAD_KEY,
+            MARKER,
+            "malformed request",
+        ] {
+            assert!(!text.contains(secret), "logs contain {secret}");
+        }
+    }
+}
