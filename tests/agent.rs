@@ -211,6 +211,62 @@ async fn a_valid_proposal_applies_as_an_agent_revision() {
 }
 
 #[tokio::test]
+async fn a_second_review_cannot_skip_a_step_the_agent_already_changed() {
+    let dir = fresh_dir();
+    let skip = r#"{"adjustments":[{"skill_id":2004,"action":"skip","because_skill_id":26,"reason":"A second pass would skip it."}]}"#;
+    let script = ScriptedLlm::steps(vec![
+        Ok(LlmResponse::new(VALID)),
+        Ok(LlmResponse::new(skip)),
+        Ok(LlmResponse::new(skip)),
+    ]);
+    let app = scripted(&dir, script.clone(), &[]);
+    let id = revision_id(&read(&app, "/path").await);
+    let (status, panel, _) = send(
+        &app,
+        post_partial("/path/agent", &format!("revision_id={id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(panel.contains(">Apply</button>"));
+    let (status, _, location) = send(
+        &app,
+        post("/path/agent/apply", &format!("revision_id={id}")),
+    )
+    .await;
+    let page = follow(&app, status, location).await;
+    assert_eq!(revision_count(&dir), 2);
+
+    let (status, panel, _) = send(
+        &app,
+        post_partial(
+            "/path/agent",
+            &format!("revision_id={}", revision_id(&page)),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(panel.contains("The reply was not usable."));
+    assert!(!panel.contains(">Apply</button>"));
+    let asked = &script.requests()[1].user;
+    assert!(
+        !asked.contains("2004"),
+        "the prompt listed a step the agent already changed: {asked}"
+    );
+    assert_eq!(revision_count(&dir), 2);
+    let snap = Store::open(&dir).expect("reopen").snapshot().expect("snap");
+    let traits = snap
+        .revisions
+        .last()
+        .expect("revision")
+        .plan
+        .steps
+        .iter()
+        .find(|step| step.skill_id.get() == 2004)
+        .expect("traits");
+    assert_eq!(traits.action, learning_path_service::domain::Action::Review);
+}
+
+#[tokio::test]
 async fn an_empty_reply_clears_the_proposal() {
     let dir = fresh_dir();
     let script = ScriptedLlm::always(Ok(LlmResponse::new(r#"{"adjustments":[]}"#)));

@@ -7,7 +7,7 @@ use super::store::Memory;
 use super::AppState;
 use crate::domain::{
     apply_adjustments, check_adjustments, Action, Adjustment, AdjustmentProblem, Catalog, Level,
-    Plan, PlanRevision, Profile, SkillId, SkillMeta, Strength,
+    Origin, Plan, PlanRevision, Profile, SkillId, SkillMeta, Strength,
 };
 use crate::llm::{
     run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, Task, TaskLimits,
@@ -253,7 +253,11 @@ fn adjustable_note(
     profile: &Profile,
     step: &crate::domain::Step,
 ) -> Option<String> {
-    if step.is_done() || step.done_blocks > 0 || step.kept_from_previous_goal {
+    if step.origin == Origin::Llm
+        || step.is_done()
+        || step.done_blocks > 0
+        || step.kept_from_previous_goal
+    {
         return None;
     }
     if !matches!(step.action, Action::Learn | Action::Review) {

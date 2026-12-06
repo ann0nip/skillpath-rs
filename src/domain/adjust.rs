@@ -40,6 +40,9 @@ pub enum AdjustmentProblem {
     #[error("skill {0} is kept from a previous goal")]
     Kept(SkillId),
 
+    #[error("skill {0} was already changed by the agent")]
+    AlreadyAdvised(SkillId),
+
     #[error("skill {skill} cannot change from {from} to {to}; only one level cheaper is allowed")]
     NotOneLevel {
         skill: SkillId,
@@ -119,6 +122,10 @@ fn check_one(
         problems.push(AdjustmentProblem::NotInPlan(adjustment.skill_id));
         return problems;
     };
+    if step.origin == Origin::Llm {
+        problems.push(AdjustmentProblem::AlreadyAdvised(step.skill_id));
+        return problems;
+    }
     if step.is_done() {
         problems.push(AdjustmentProblem::Done(step.skill_id));
     } else if step.done_blocks > 0 {
@@ -449,6 +456,21 @@ mod tests {
         )
         .expect_err("started");
         assert!(found.contains(&AdjustmentProblem::Started(SkillId(2))));
+    }
+
+    #[test]
+    fn a_step_the_agent_already_changed_cannot_be_cheapened_again() {
+        let mut plan = sample_plan();
+        plan.steps[0].action = Action::Review;
+        plan.steps[0].origin = Origin::Llm;
+        let found = check_adjustments(
+            &plan,
+            &learner(),
+            &catalog(),
+            &[change(2, Action::Skip, 1, "a second pass")],
+        )
+        .expect_err("already advised");
+        assert!(found.contains(&AdjustmentProblem::AlreadyAdvised(SkillId(2))));
     }
 
     #[test]
