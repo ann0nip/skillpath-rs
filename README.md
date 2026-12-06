@@ -1,50 +1,36 @@
 # Learning Path Service
 
-**Stack:** Rust
+A learning path service: a developer's current skills and a goal in, a step-by-step path out. Built for the Proxify Agentic Engineering Hackathon challenge "Go beyond your stack", in Rust.
 
-A learning path service built for the Proxify Agentic Engineering Hackathon (challenge: "Go beyond your stack"). Takes a developer's current skills and a goal, returns a personalized step-by-step learning path.
+A judge can run it from [Run locally](#run-locally). A coding agent should start at [Set up with an agent](#set-up-with-an-agent).
 
-## Status
+## Stack
 
-**Foundation batch (batch 1):** Complete
-- ✅ Cargo crate skeleton with axum server
-- ✅ Health endpoint
+Rust, axum 0.8, askama 0.14, and htmx. Rust gives typed errors (`Result` and `thiserror`) for LLM failures, and clippy plus the compiler catch mistakes in an unfamiliar stack. The trade-off is a steeper learning curve and slower compiles.
 
-**Domain core:** `main` loads a `Catalog` from the embedded JSON. Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps. Update my path, a goal change, and an availability change rebuild from the rules, so an applied coach change is dropped unless that step already has finished blocks.
+## Run locally
 
-**Pages:** Profile, gap, learning path, and today. Saving a skill updates the gap and leaves the plan until you update it. On `/path` the rules path is always rendered, and the path coach can propose cheaper steps. Nothing changes until Apply.
-
-**LLM:** Wired into `/path`. With no key the banner says the model is not configured, the button explains, and the rules path still works.
-
-## Stack Choice
-
-**Rust** was chosen over Elixir for:
-- Idiomatic type-safe error handling (Result/thiserror) perfect for robust LLM failure handling
-- Clippy and rustfmt enforce idiomatic code (required by judges)
-- Compiler catches agent mistakes early
-- **Trade-off:** Steeper learning curve, slower compile times
-
-## Prerequisites
-
-- Rust 1.85+ (install via [rustup](https://rustup.rs/)). That is the minimum the current dependency tree builds with.
-
-## Running Locally
+Rust 1.85 or newer ([rustup](https://rustup.rs/)). That is the minimum the current dependency tree builds with.
 
 ```bash
 # Rules only. Loads var/ when it already exists.
 cargo run
 
-# TypeScript-developer preset, goal rust-backend, Today on /
+# TypeScript-developer preset, goal rust-backend. `/` opens on Today.
 SKILLPATH_SEED=demo cargo run
 ```
 
-The server listens on `http://127.0.0.1:3000`. Leave `LLM_API_KEY` unset: the banner says "LLM not configured, running on rules", the path-coach button explains, and profile, gap, path, and today still work.
+The server listens on `http://127.0.0.1:3000`.
 
-## Configuration
+Copy `.env.example` to `.env` (gitignored). The app loads `.env` from the current directory when that file is present. A variable already set in the process wins, including a blank one.
 
-Every setting is an environment variable, read once at startup in `src/config.rs`. An unset or blank variable uses its default, and a bad value stops startup with a message that names the variable. The app does not load `.env` by itself: copy `.env.example` to `.env`, fill it in, and run `set -a; . ./.env; set +a; cargo run`.
+## Environment variables
 
-The LLM stack lives in `src/llm/`. `/path` calls it when you ask the coach to review the path. With no key, no client is built and the status is "LLM not configured, running on rules". An HTTP 401, 403, or a 400 that names an API key is not retried; later calls stop until chaos is changed or the process restarts, and the status is "LLM key rejected, running on rules". The provider's error body is never logged or shown. JSON mode is sent when configured, and replies are parsed either way. Startup still logs whether a key is set.
+Every setting is an environment variable, read once at startup in `src/config.rs`. An unset or blank variable uses its default, and a bad value stops startup with a message that names the variable. `main` merges `./.env` under variables already set in the process. `Config` is the only code that reads them.
+
+The compiled defaults for `LLM_BASE_URL` and `LLM_MODEL` are `https://api.x.ai/v1` and `grok-4.20-0309-non-reasoning`. The recorded demo sets the OpenRouter values in [Provider options](#provider-options).
+
+The LLM stack lives in `src/llm/`. `/path` calls it when you ask the coach to review the path. With no key, no client is built and the status is "LLM not configured, running on rules". An HTTP 401, 403, or a 400 that names an API key is not retried; later calls stop until chaos is changed or the process restarts, and the status is "LLM key rejected, running on rules". The provider's error body is never logged or shown. JSON mode is sent when configured, and replies are parsed either way. Startup still logs whether a key is set. It never logs the key.
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -58,19 +44,21 @@ The LLM stack lives in `src/llm/`. `/path` calls it when you ask the coach to re
 | `LLM_RETRIES` | `1` | Extra attempts after a timeout, an HTTP 429 or an HTTP 5xx. A whole number from 0 to 5. Other failures are not retried. |
 | `LLM_BREAKER_THRESHOLD` | `2` | Consecutive transport failures (timeout, connection error, HTTP 5xx) before calls stop. An HTTP 429 is retried and does not count. |
 | `LLM_BREAKER_COOLDOWN_S` | `30` | Seconds the breaker stays open. The next call is one trial. |
-| `LLM_CHAOS` | `ok` | Initial fault injection: `ok`, `timeout`, `error`, `garbage`, `bad_ids`, `slow` or `unauthorized`. The Demo controls footer (`POST /dev/chaos`, shown when a key is set) changes the mode, closes the breaker, and clears a rejected key. With the defaults (`LLM_TIMEOUT_MS=8000`, one retry), `slow` sleeps 60 s and hits the per-call timeout at about 16 s, not the 25 s overall cap. For the video, set `LLM_ACTION_TIMEOUT_MS=8000` and a larger `LLM_TIMEOUT_MS` (20000 for local Ollama) so `slow` stops with "Stopped at the 8 s limit." Do not change mode between the two `error` clicks that open the breaker. |
+| `LLM_CHAOS` | `ok` | Initial fault injection: `ok`, `timeout`, `error`, `garbage`, `bad_ids`, `slow` or `unauthorized`. The Demo controls footer (`POST /dev/chaos`, shown when a key is set) changes the mode, closes the breaker, and clears a rejected key. With the defaults (`LLM_TIMEOUT_MS=8000`, one retry), `slow` sleeps 60 s and hits the per-call timeout at about 16 s, not the 25 s overall cap. For a short `slow` demo, set `LLM_ACTION_TIMEOUT_MS=8000` and a larger `LLM_TIMEOUT_MS` (20000 for local Ollama, or for a model that reasons before it replies) so `slow` stops with "Stopped at the 8 s limit." Do not change mode between the two `error` clicks that open the breaker. |
 | `SKILLPATH_BLOCK_MINUTES` | `20` | The longest study block, in minutes. A longer step is split into parts. |
 | `SKILLPATH_SEED` | none | `demo` replaces saved state with the TypeScript-developer profile (TypeScript 8 years, Node.js 6, Express.js 5, JSON 8, Jest 4), goal `rust-backend`, and a plan that starts today, so `/` opens on Today. Any other value stops startup. Unset loads `var/`. |
 
-## What the LLM is for
+## Provider options
 
-One capability. On `/path`, "Review my path with the agent" sends the profile skills (id, name, level, and years when they are set) and the adjustable steps of the rules plan (id, name, current action, minutes, and the curated transfer note). It does not send the API key, the saved file, or a step that has no curated transfer from a skill the learner already knows.
+The same OpenAI-compatible client in `src/llm/` covers all three. Mocks in tests stay mocks.
 
-The model may only make a step one level cheaper (`learn` to `review`, or `review` to `skip`) and must cite that known source skill. Rust checks the reply, allows one repair, then keeps the rules path. A failed call or an unusable reply leaves the plan unchanged and the panel says which failure it was. Nothing is stored until Apply, which records one revision. The rules path stays on screen the whole time.
+### No key
 
-### Using a local model
+Leave `LLM_API_KEY` unset. The banner says "LLM not configured, running on rules". "Review my path with the agent" explains the same thing. Profile, gap, path, and today still work.
 
-The same OpenAI-compatible client can point at local Ollama, OpenRouter, or xAI. The demo model is local Ollama `qwen2.5:7b`:
+### Local Ollama
+
+For development and tests. Any non-empty `LLM_API_KEY` is enough when the server does not check it.
 
 ```bash
 LLM_BASE_URL=http://localhost:11434/v1
@@ -79,7 +67,35 @@ LLM_API_KEY=local
 LLM_TIMEOUT_MS=20000
 ```
 
-Any non-empty key is enough for a local server that does not check it. For a short `slow` demo, also set `LLM_ACTION_TIMEOUT_MS=8000`. The app does not load `.env` by itself: `set -a; . ./.env; set +a; cargo run`.
+For a short `slow` demo, also set `LLM_ACTION_TIMEOUT_MS=8000`.
+
+### OpenRouter with an xAI model
+
+The recorded demo. Confirm the model id before recording. Put the key in `.env` only.
+
+```bash
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_MODEL=x-ai/grok-4.20
+LLM_API_KEY=
+```
+
+`LLM_API_KEY` is blank in that sketch. Paste the real key into `.env`. This model may reason before it replies. Raise `LLM_TIMEOUT_MS` (for example `20000`) if calls time out. The client sends no OpenRouter-only headers.
+
+## What the LLM is for
+
+One capability. On `/path`, "Review my path with the agent" sends the profile skills (id, name, level, and years when they are set) and the adjustable steps of the rules plan (id, name, current action, minutes, and the curated transfer note). It does not send the API key, the saved file, or a step that has no curated transfer from a skill the learner already knows.
+
+The model may only make a step one level cheaper (`learn` to `review`, or `review` to `skip`) and must cite that known source skill. Rust checks the reply, allows one repair, then keeps the rules path. A failed call or an unusable reply leaves the plan unchanged and the panel says which failure it was. Nothing is stored until Apply, which records one revision. Re-planning drops an unapplied proposal, and drops an applied coach change unless that step already has finished blocks. The rules path stays on screen the whole time.
+
+## Five capabilities
+
+1. **Skill profile.** `GET /profile`, `POST /profile`, `POST /profile/skill`, `POST /profile/skill/remove`, `POST /profile/availability`, `POST /profile/goal`. `src/web/`, `templates/profile.html`.
+2. **Gap analysis.** Over `skills.json`, plus the embedded `data/skill_meta.json` and `data/goals.json`. Adding or removing a skill on the profile updates the gap. `GET /gap`. `src/domain/gap.rs`, `templates/gap.html`.
+3. **Learning path.** Steps and durations. `GET /path`, `POST /plan`, `POST /plan/update`. `src/domain/plan.rs`, `src/domain/revision.rs`, `templates/path.html`.
+4. **Progress.** `GET /` is Today when a plan exists, and profile setup otherwise. `GET /progress`, `GET /today/start`, `POST /today/done`, `POST /today/cant`. `templates/today.html`, `templates/progress.html`. Update my path, a goal change, and an availability change rebuild from the rules and drop an applied coach change unless that step already has finished blocks.
+5. **Agent feature, with failure handling.** `POST /path/agent`, `POST /path/agent/apply`. `src/web/agent.rs`, `src/domain/adjust.rs`, `src/llm/`.
+
+`GET /health` returns `{"status":"healthy","service":"learning_path_service"}`.
 
 ## LLM failure tests
 
@@ -106,36 +122,58 @@ Any non-empty key is enough for a local server that does not check it. For a sho
 | Chaos `bad_ids` | The same unknown-skill notice. The provider is not called | `chaos_bad_ids_names_an_unknown_skill` |
 | Rule violation (two levels, a started step, no curated transfer, a bad source, a duplicate) | "The reply was not usable." | `adjustments_that_break_the_rules_are_not_usable` |
 
-## Verification
+## Demo controls
+
+`POST /dev/chaos` takes a form field `mode`: `ok`, `timeout`, `error`, `garbage`, `bad_ids`, `slow`, or `unauthorized`. A known mode responds 303 to `/path`, closes the breaker, and clears a rejected key. The Demo controls footer is shown only when a key is set. An unknown mode is 422.
+
+`bad_ids` does not call the provider. The panel says "The agent named a skill that is not in the catalog. Nothing was changed."
+
+## Tests and gates
 
 ```bash
-# Format check
 cargo fmt --check
-
-# Lints (must pass with zero warnings)
-cargo clippy --all-targets -- -D warnings
-
-# Tests
-cargo test
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+scripts/check-redaction.sh
+scripts/check-worklog.sh
 ```
 
-## API Endpoints
+CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scripts/check-redaction.sh` plus `scripts/check-worklog.sh` on macOS bash 3.2.
 
-### Health Check
+## Set up with an agent
+
+Read [AGENTS.md](./AGENTS.md) before editing. It covers git identity, `Decision:` and `Agent:` trailers, and the rule that history is never rewritten. Do not touch `.claude/`. Do not create `CLAUDE.md`.
+
+Run the gates above before a push. Copy `.env.example` to `.env`. The app loads `.env` when that file is present, and a variable already set in the process wins. The human pastes any API key into `.env`, never into chat.
+
+Demo seed:
 
 ```bash
-curl http://127.0.0.1:3000/health
+SKILLPATH_SEED=demo cargo run
 ```
 
-**Response:**
-```json
-{
-  "status": "healthy",
-  "service": "learning_path_service"
-}
+That listens on `http://127.0.0.1:3000`, with Today on `/`.
+
+Copy-paste prompt:
+
+```
+You are working in the skillpath-rs repo. Read AGENTS.md and follow it: git identity from git log, Decision and Agent trailers, never rewrite history, never touch .claude/, never create CLAUDE.md. Run cargo fmt --check, cargo clippy --all-targets --locked -- -D warnings, cargo test --locked, scripts/check-redaction.sh, and scripts/check-worklog.sh before you push. Copy .env.example to .env if you need settings. The human pastes any API key into .env, never into chat. The app loads .env from the current directory; a variable already set in the process wins. Run the demo with SKILLPATH_SEED=demo cargo run (http://127.0.0.1:3000, Today on /). Do not open or merge pull requests, push to main, or export sessions unless the human asks.
 ```
 
-## Project Structure
+## Session logs
+
+Committed sessions are listed in [agent-sessions/INDEX.md](agent-sessions/INDEX.md). Export is [agent-sessions/README.md](agent-sessions/README.md) and [scripts/export-session.sh](scripts/export-session.sh). Placeholders are in [agent-sessions/REDACTION.md](agent-sessions/REDACTION.md).
+
+```bash
+scripts/export-session.sh --tool cursor --batch 2 --input session.jsonl
+scripts/export-session.sh --tool claude --batch setup --input session.jsonl
+```
+
+`--tool` is `cursor` or `claude`. `--batch` is `setup` or a number with an optional letter. Prefer `--input`. An export larger than 12 MB fails (12000000 bytes, or `SKILLPATH_EXPORT_MAX_BYTES`).
+
+Review the file by eye, then commit it. `scripts/check-redaction.sh` scans tracked files, including session logs. `Cargo.lock` and `scripts/tests/session-sample.jsonl` are skipped. `scripts/tests/run.sh` is the CI job "session export tests". The index stops at the setup batch. The developer extends it from their machine.
+
+## Project structure
 
 ```
 .
@@ -144,7 +182,7 @@ curl http://127.0.0.1:3000/health
 │   ├── skill_meta.json  # Minutes, hard and soft prerequisites, transfers
 │   └── goals.json       # Goal presets; the demo preset is first
 ├── src/
-│   ├── main.rs          # Axum server entry point
+│   ├── main.rs          # Server entry. Loads ./.env, then the config
 │   ├── lib.rs           # Library root
 │   ├── config.rs        # Environment variables, read once at startup
 │   ├── domain/          # Catalog, gap, plan, revisions, and semantic diff
@@ -152,12 +190,15 @@ curl http://127.0.0.1:3000/health
 │   └── llm/             # LLM advisor: client, decorators, parser, agent loop
 ├── templates/           # Askama pages
 ├── assets/              # Vendored htmx
-├── docs/                # Challenge docs from starter kit
+├── docs/                # Challenge docs and the design
+├── agent-sessions/      # Exported session logs and the index
+├── scripts/             # Redaction, work log, and session export
 ├── .worklog/            # Decision log (judged artifact)
+├── .env.example         # Variable names and the two provider sketches
 └── AGENTS.md            # Agent instructions
 ```
 
-## Skills Data
+## Skills data
 
 The service loads `skills.json`. Each skill has exactly three fields:
 - `id`: Unique identifier
@@ -196,7 +237,7 @@ Goal presets, demo first:
 
 ## Development
 
-See [AGENTS.md](./AGENTS.md) for contribution guidelines, git identity requirements, and decision log rules.
+See [AGENTS.md](./AGENTS.md) for git identity, trailers, and the decision log.
 
 Git hooks live in `.githooks`. Point Git at them once:
 
