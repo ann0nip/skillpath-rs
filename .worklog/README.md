@@ -37,7 +37,7 @@ The first command should list the commits for that decision. The second should s
 |---|---|
 | Stack you built in | Rust |
 | Interface (API, CLI, UI, other) | Web UI (axum + askama + htmx) |
-| Coding agent(s) and model(s) | Cursor cloud agent (implementation); Claude Code (design and code review) |
+| Coding agent(s) and model(s) | Cursor cloud agents (grok-4.7) for feature batches and setup PRs #4 and #6; Claude Code (Claude Opus 5.5) for setup PRs #5 and #7, reviews and audits |
 | LLM used in the agent feature | OpenAI-compatible client: OpenRouter x-ai/grok-4.20 for the demo; local Ollama for development and tests; mock in tests |
 | Extensions built, if any | None |
 
@@ -53,7 +53,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** Result+thiserror give typed, idiomatic error handling perfect for LLM failures. Clippy enforces idiomatic patterns judges require. Compiler catches agent mistakes early in unfamiliar territory. Trade-off: steeper learning curve, slower iteration, longer compile times vs Elixir's fast feedback.
 - **Agent's role:** Human brief: Rust over Elixir chosen by human on agent's recommendation. Agent set up project structure and implemented foundation.
 - **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`, `a469e08`
-- **Looking back:** Too early to assess. Foundation batch complete.
+- **Looking back:** It held: all five capabilities shipped in Rust with typed errors and no unwrap outside tests, and the compiler, clippy -D warnings and the tests (202 by the end) gated every agent PR.
 
 ---
 
@@ -67,7 +67,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** axum integrates with tokio ecosystem (consistency), async-first matches Rust async patterns, middleware composition enables future auth/validation layers. JSON files defer database choice until domain model stabilizes (batch 2+). Trade-off: JSON file locks limit concurrency, but profile operations are low-volume in a learning hackathon service.
 - **Agent's role:** Agent proposed this stack, human accepted. Agent implemented server skeleton and health endpoint.
 - **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`, `a469e08`, `ab12fdd`, `bd84c85`, `e79d81d`
-- **Looking back:** Too early to assess. JSON storage deferred to batch 2 when domain model is finalized.
+- **Looking back:** It held: axum stayed (0.7.5 became 0.8 in S0) and one JSON file under var/ still holds the profile and plan revisions, though the 2g audit found it written inside async handlers while a std RwLock guard is held.
 
 ---
 
@@ -81,7 +81,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** One Rust process renders the pages and the partial updates. No second codebase, and degraded mode can show badges in the same UI.
 - **Agent's role:** The design reviews picked this interface. The agent records the decision; the pages are not part of this change.
 - **Commits:** `4786f6c`, `2ffeb22`, `738286e`, `15dd207`, `32d4861`, `f6d8370`, `d9c53a3`, `b25b4ec`, `95ca158`, `91a506a`, `6c804ab`, `866479f`, `6630383`, `a0e0a73`
-- **Looking back:** Too early to assess. The UI is not built yet.
+- **Looking back:** It held: the askama + htmx pages shipped in PR #13 and the path coach in #14, and the only JavaScript is the vendored htmx file plus a short htmx config.
 
 ---
 
@@ -95,7 +95,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** Key outcomes: a deterministic core with the LLM as advisor, and the adaptive interview cut to stretch. The review stays in history because commits are never rewritten.
 - **Agent's role:** Two agents wrote the review. The developer closed the design. The implementing agent commits the files unchanged.
 - **Commits:** `556acca`, `f7c02f7`, `4b20aea`, `4786f6c`, `2ffeb22`
-- **Looking back:** Too early to assess. No domain code follows this design yet.
+- **Looking back:** It worked as the reference the briefs and reviews cited, but two parts changed in code: the string `SkillId` (D6) and the provider plan (D7 to D9).
 
 ---
 
@@ -109,7 +109,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** A checklist is easy to skip. The scripts fail the commit and the PR when a guard breaks, and session files are redacted the same way every time.
 - **Agent's role:** The developer asked for these guards. The agent wrote the scripts, the workflow, the hook, and the export.
 - **Commits:** `5fba51f`, `b64190e`, `4d8c895`, `38f1b89`, `c81f31f`, `e0535e1`, `597ff38`, `4d7c877`, `a126cf9`, `7731f6a`, `55a989d`, `3794a51`, `7d585b1`, `b2e3692`, `93012db`, `48afe24`, `8ff7e25`, `39bcadd`, `89b6850`, `1cb02a1`, `b4ea8e5`, `27887b4`, `6420f62`, `08d8e0e`, `f15a260`, `66f2aef`, `4991661`, `bdda7d1`, `bab7630`, `e00a3be`, `983e726`
-- **Looking back:** The first backfill dry run found an account hash and an SSH signing key that no rule covered; 27887b4 and 6420f62 added rules.
+- **Looking back:** The rules missed leaks twice: the first backfill dry run found an account hash and an SSH signing key that no rule covered (27887b4, 6420f62), and the 2g audit found macOS temp paths, the Claude project folder name and a Claude session id that the scan had passed into committed logs (f2889b7, 1e3edc8, 649b3ee).
 
 ---
 
@@ -122,7 +122,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** The demo is a TypeScript developer aiming at a Rust backend. Numeric ids match the file. The same inputs always yield the same gap, order, durations and diff, with or without the LLM.
 - **Agent's role:** The agent wrote the skills, the catalog checks, and the pure functions. The developer reviews the curated graph.
 - **Commits:** `3d48ae4`, `9b3354f`, `875e4fa`, `5a1e04f`, `9ab2f3f`, `4cd3c0b`, `89167eb`, `474eee4`, `afb4822`, `ead2920`, `8b35d81`, `4c281eb`, `ecbcc69`, `1828c2d`, `0ddec52`, `caf69c7`, `9f6bbcd`, `23cb835`, `8514437`, `411edb8`, `acde8b3`, `b454f28`, `ac20b44`, `af2335b`, `afcfd71`, `c778716`, `13d965a`, `63972e1`, `2cfc73a`, `b1ced21`, `3bd17ec`, `489d113`, `72ac89e`, `b4c76d2`, `a1bd017`, `0cc6379`
-- **Looking back:** Too early to assess. The UI does not use the core yet.
+- **Looking back:** It held: the pages (#13) and the path coach (#14) both run on it, and the coach can only make a planned step cheaper, never add steps or replace the plan.
 
 ---
 
@@ -136,7 +136,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** The decorators stay small and testable with a mock, and async-trait is what lets AppState hold Arc<dyn Llm>. A missing or rejected key must not panic. One provider keeps the demo on the same path as the client.
 - **Agent's role:** The brief fixed the decision. The agent wrote the stack and the mock tests. The developer makes the one real xAI call before merge.
 - **Commits:** `9f64c0a`, `20abbba`, `367d811`, `a1cc0d4`, `692bc3f`, `30f4208`, `f2fc8fd`, `0bd3a3b`, `43acb47`, `856a3c3`, `5a213e3`, `0cb44f7`, `1419e39`, `1458de3`, `9199d3f`, `9ac8bc7`, `2cdd499`, `058b256`, `070a562`
-- **Looking back:** Too early to assess.
+- **Looking back:** Partly: the async-trait decorators and the no-key and rejected-key paths held, but a live call in the PR #12 review showed a wrong xAI key comes back as HTTP 400, not 401/403 (692bc3f), and the xAI-only choice gave way to local Ollama in D8 and OpenRouter in D9.
 - **Design:** DESIGN_v2 no longer lists Ollama as a provider. The client stays OpenAI-compatible.
 
 ---
@@ -151,7 +151,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** Grounded, bounded, easy to show, and safe to fail. A bad reply cannot add steps or replace the plan.
 - **Agent's role:** The brief fixed the scope. The agent wired the coach into `/path`, the checks, and a notice for each failure. The developer runs the local model.
 - **Commits:** `7540725`, `2cdd499`, `42b68f8`, `7ef53a0`, `cd24c3c`, `0cc6379`, `9cf02f1`, `91d90fa`, `3770722`, `738a34d`, `0d0f6ef`
-- **Looking back:** Too early to assess.
+- **Looking back:** It shipped in PR #14 after a live run against local `qwen2.5:7b` in its review showed two Apply rounds could take a step from Learn to Skip, past the one-level rule; the fix refuses a step the coach already changed, with tests.
 - **Fallback:** Rules first, one repair, a typed notice per failure, an overall time limit, the banner read from the stack, and a chaos toggle that resets the breaker.
 
 ---
@@ -166,7 +166,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** The video needs a hosted xAI model, the developer has an OpenRouter key, and the client already speaks the OpenAI-compatible API. Compiled defaults stay `https://api.x.ai/v1` and `grok-4.20-0309-non-reasoning`. The id was taken from the OpenRouter models list on 2026-12-06 (canonical slug `x-ai/grok-4.20-20260309`). Confirm it before recording.
 - **Agent's role:** The brief fixed the provider. The developer confirms the model id and supplies the key only when recording.
 - **Commits:** `70302e3`, `8e6f7d9`, `2feb821`, `33df7ee`, `6451894`, `db764f7`
-- **Looking back:** Too early to assess.
+- **Looking back:** It is set up in PR #15, and the 2g audit found `x-ai/grok-4.20` live on OpenRouter on 2026-12-06, but no review or audit ran a live call through it.
 
 ---
 
@@ -186,3 +186,6 @@ Permanent history slips, left as committed:
 - In some commits the `Decision:` trailer is followed by a platform-added `Co-authored-by` line, so it is not the last line; the anchored grep (`Decision: Dn$`) still finds them all.
 - `597ff38` and `2fe92a4` carry `Agent: claude-code` instead of `Agent: Claude Code`, a slip in the brief; not amended.
 - Correction to the trailer line added in `814e055`: in most `Decision:` commits the next line is `Agent:`, as AGENTS.md asks, and a platform-added `Co-authored-by` line may come after it. Only the batch 1 commits, which have no `Agent:` trailer, have `Co-authored-by` right after `Decision:`.
+- D6 lists no options. Those discussed: the LLM plans with rules as fallback (v1) or a deterministic core with the LLM as advisor (v2); `SkillId(String)` as the design sketched or a `u32` newtype that follows the starter ids; v1's auto-upgrade with undo or append-only revisions with one semantic diff; a flat Rust track with a narrower Easy rule or grouping parents 2011-2013.
+- Two GitHub-made commits, the initial commit `5954dd7` and the PR #3 merge `bce0b0e`, carry a personal author email; left as is because rewriting history is forbidden.
+- `f2889b7`, `1e3edc8` and `c5c6509` extend D5's redaction guards but carry no `Decision: D5` trailer, so D5's Commits list stays as is.

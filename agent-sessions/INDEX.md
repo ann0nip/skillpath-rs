@@ -14,5 +14,21 @@
 | 2026-12-05_batch-setup_cursor.jsonl | cursor | setup | #6 | Session export fixes: session date, account ids, size limit |
 | 2026-12-05_batch-setup_claude_2.jsonl | claude | setup | #6 | Plan review for the session export fixes, and the PR #6 review |
 | 2026-12-05_batch-setup_claude_3.jsonl | claude | setup | #7 | PR #7 review |
+| 2026-12-05_batch-2a_claude.jsonl | claude | 2a | #10 | PR #10 review (Step A), posted on the PR |
+| 2026-12-05_batch-2a_claude_2.jsonl | claude | 2a | #10 | PR #10 re-review of the fix commits |
+| 2026-12-05_batch-2c_claude.jsonl | claude | 2c | #11 | Brief C review, then PR #11 review and re-review |
+| 2026-12-05_batch-2b_claude.jsonl | claude | 2b | #12 | PR #12 review (Step B) |
+| 2026-12-06_batch-2c_claude.jsonl | claude | 2c | #13 | PR #13 review (Step C2) |
+| 2026-12-06_batch-2b_claude.jsonl | claude | 2b | #12 | PR #12 re-reviews, two rounds |
+| 2026-12-06_batch-2c_claude_2.jsonl | claude | 2c | #13 | PR #13 re-review of the fix commits |
+| 2026-12-06_batch-2c_claude_3.jsonl | claude | 2c | #13 | PR #13 re-review after Step B was merged into C2 |
+| 2026-12-06_batch-2d_claude.jsonl | claude | 2d | #14 | Brief D review before the cloud agent run |
+| 2026-12-06_batch-2d_claude_2.jsonl | claude | 2d | #14 | PR #14 review (Step D, path coach) |
+| 2026-12-06_batch-2d_claude_3.jsonl | claude | 2d | #14 | PR #14 re-review |
+| 2026-12-06_batch-2f_claude.jsonl | claude | 2f | #15 | Brief F review before the cloud agent run |
+| 2026-12-06_batch-2f_claude_2.jsonl | claude | 2f | #15, #16 | PR #15 review and re-review, posted on the PR; the PR review rule for PR #16 |
+| 2026-12-06_batch-2g_claude.jsonl | claude | 2g | none | Read-only audit of main at d528aee before the demo video |
 
 PR #7 sessions that discuss the account-object rules are not included: their synthetic test data is blocked by the scan by design.
+
+Cursor cloud agent sessions for PRs #9-#15 are not exportable; their trail is in the PR bodies and the `Agent: Cursor cloud agent` trailers.
