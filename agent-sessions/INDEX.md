@@ -33,6 +33,8 @@
 | 2026-12-06_batch-2i_claude_2.jsonl | claude | 2i | #18 | PR #18 first review, posted on the PR; exported later because its batch name was rejected |
 | 2026-12-06_batch-2i_claude_3.jsonl | claude | 2i | #18 | PR #18 blocking fix (cancelled store edit) and three nits |
 
+Every Claude log above was re-redacted on 2026-12-06 by re-exporting it from its transcript, after the PR #19 review: the remote session id in `bridgeSessionId` became `<id>`, and the `api-request-shape` and `api-request-blob` records, which held the harness system prompt and the global user instructions, were dropped.
+
 There is no `2026-12-06_batch-2h_claude.jsonl`: the session-end hook wrote a session from another tool, unrelated to this repo, under that name, and it was not committed.
 
 PR #7 sessions that discuss the account-object rules are not included: their synthetic test data is blocked by the scan by design.
