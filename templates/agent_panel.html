@@ -19,7 +19,10 @@
     {{ totals|safe }}
     <ul>
       {% for row in rows %}
-        <li>{{ row.name }}: {{ row.before }} to {{ row.after }}, because {{ row.because }}. {{ row.reason }}</li>
+        <li>{{ row.name }}: {{ row.before }} to {{ row.after }}, because {{ row.because }}.
+          <p>Curated: {{ row.curated }}</p>
+          <p>Agent: {{ row.reason }}</p>
+        </li>
       {% endfor %}
     </ul>
     <form method="post" action="/path/agent/apply">

@@ -56,6 +56,7 @@ pub enum AdviceFailure {
         seconds: u64,
     },
     BadReply,
+    UnknownSkill,
 }
 
 impl AdviceFailure {
@@ -75,6 +76,10 @@ impl AdviceFailure {
             Self::BreakerOpen => NOTICE_BREAKER_OPEN.to_owned(),
             Self::ActionTimeout { seconds } => format!("Stopped at the {seconds} s limit."),
             Self::BadReply => "The reply was not usable.".to_owned(),
+            Self::UnknownSkill => {
+                "The agent named a skill that is not in the catalog. Nothing was changed."
+                    .to_owned()
+            }
         }
     }
 
@@ -89,6 +94,7 @@ impl AdviceFailure {
             Self::BreakerOpen => "breaker_open",
             Self::ActionTimeout { .. } => "action_timeout",
             Self::BadReply => "bad_reply",
+            Self::UnknownSkill => "unknown_skill",
         }
     }
 }
@@ -209,9 +215,14 @@ where
             match llm.complete(repair).await {
                 Ok(response) => match interpret(&response.content, validator) {
                     Ok(value) => from_model(value),
-                    Err(_) => {
-                        tracing::warn!(kind = "bad_reply", "agent fell back to rules");
-                        rules(fallback, NOTICE_DEGRADED, Some(AdviceFailure::BadReply))
+                    Err(problems) => {
+                        let failure = if names_unknown_skill(&problems) {
+                            AdviceFailure::UnknownSkill
+                        } else {
+                            AdviceFailure::BadReply
+                        };
+                        tracing::warn!(kind = failure.kind(), "agent fell back to rules");
+                        rules(fallback, NOTICE_DEGRADED, Some(failure))
                     }
                 },
                 Err(err) => failed(fallback, &err, &budget),
@@ -239,6 +250,12 @@ fn failure_for(err: &LlmError, budget: &CallBudget) -> AdviceFailure {
         LlmError::BadStatus { status } => AdviceFailure::Refused { status: *status },
         LlmError::BreakerOpen => AdviceFailure::BreakerOpen,
     }
+}
+
+fn names_unknown_skill(problems: &[String]) -> bool {
+    problems
+        .iter()
+        .any(|problem| problem.contains("is not in the catalog"))
 }
 
 fn timeout_notice(limit: Option<Duration>, tries: Option<u32>) -> String {
@@ -501,6 +518,10 @@ mod tests {
         assert_eq!(
             AdviceFailure::BadReply.notice(),
             "The reply was not usable."
+        );
+        assert_eq!(
+            AdviceFailure::UnknownSkill.notice(),
+            "The agent named a skill that is not in the catalog. Nothing was changed."
         );
     }
 }

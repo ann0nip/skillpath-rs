@@ -102,7 +102,8 @@ Any non-empty key is enough for a local server that does not check it. For a sho
 | Invalid JSON, on the page | One repair, then "The reply was not usable." The rules steps stay the same | `invalid_json_keeps_the_rules_path` |
 | Wrong JSON shape | "The reply was not usable." An empty list is not assumed | `a_wrong_shape_is_not_usable` |
 | Hallucinated skill id, then a valid repair | The repair prompt names the unknown id, then the proposal is shown | `a_hallucinated_id_can_be_repaired` |
-| Hallucinated skill id twice | "The reply was not usable." | `a_hallucinated_id_twice_is_not_usable` |
+| Hallucinated skill id twice | "The agent named a skill that is not in the catalog. Nothing was changed." | `a_hallucinated_id_twice_is_not_usable` |
+| Chaos `bad_ids` | The same unknown-skill notice. The provider is not called | `chaos_bad_ids_names_an_unknown_skill` |
 | Rule violation (two levels, a started step, no curated transfer, a bad source, a duplicate) | "The reply was not usable." | `adjustments_that_break_the_rules_are_not_usable` |
 
 ## Verification

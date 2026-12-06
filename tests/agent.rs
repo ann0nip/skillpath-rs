@@ -180,6 +180,9 @@ async fn a_valid_proposal_applies_as_an_agent_revision() {
     assert!(panel.contains(">Apply</button>"));
     assert!(panel.contains("With the agent"));
     assert!(panel.contains("The agent saves 20 more min"));
+    assert!(panel.contains("Curated:"));
+    assert!(panel.contains("Agent:"));
+    assert!(panel.contains("Interfaces and generics map onto traits only in part"));
     assert!(panel.contains("TypeScript interfaces cover part of traits."));
     assert_no_key(&panel);
     assert_eq!(revision_count(&dir), 1);
@@ -381,7 +384,11 @@ async fn a_rejected_key_stops_until_chaos_clears_it() {
 async fn a_timeout_names_the_per_call_limit() {
     let dir = fresh_dir();
     let script = ScriptedLlm::always(Ok(LlmResponse::new(VALID)));
-    let app = scripted(&dir, script, &[(LLM_CHAOS, "timeout"), (LLM_RETRIES, "1")]);
+    let app = scripted(
+        &dir,
+        script.clone(),
+        &[(LLM_CHAOS, "timeout"), (LLM_RETRIES, "1")],
+    );
     let before = read(&app, "/path").await;
     let steps = steps_html(&before);
     let id = revision_id(&before);
@@ -390,6 +397,7 @@ async fn a_timeout_names_the_per_call_limit() {
     assert!(page.contains("<!DOCTYPE"));
     assert!(page.contains("The model call timed out (limit 1 s, 2 tries)."));
     assert_eq!(steps_html(&page), steps);
+    assert_eq!(script.calls(), 0);
     assert_eq!(revision_count(&dir), 1);
     assert_no_key(&page);
 }
@@ -401,7 +409,7 @@ async fn unavailable_names_5xx_and_429() {
         let script = ScriptedLlm::always(Err(LlmError::Unavailable {
             status: status_code,
         }));
-        let app = scripted(&dir, script, &[(LLM_RETRIES, "0")]);
+        let app = scripted(&dir, script.clone(), &[(LLM_RETRIES, "0")]);
         let id = revision_id(&read(&app, "/path").await);
         let (status, panel, _) = send(
             &app,
@@ -413,6 +421,7 @@ async fn unavailable_names_5xx_and_429() {
             panel.contains("The provider is unavailable. Try again."),
             "{status_code}"
         );
+        assert_eq!(script.calls(), 1, "{status_code}");
         assert_eq!(revision_count(&dir), 1, "{status_code}");
     }
 }
@@ -500,13 +509,14 @@ async fn the_action_cap_names_the_overall_limit() {
 async fn invalid_json_keeps_the_rules_path() {
     let dir = fresh_dir();
     let script = ScriptedLlm::always(Ok(LlmResponse::new(VALID)));
-    let app = scripted(&dir, script, &[(LLM_CHAOS, "garbage")]);
+    let app = scripted(&dir, script.clone(), &[(LLM_CHAOS, "garbage")]);
     let before = read(&app, "/path").await;
     let steps = steps_html(&before);
     let id = revision_id(&before);
     let (status, page, _) = send(&app, post("/path/agent", &format!("revision_id={id}"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("The reply was not usable."));
+    assert_eq!(script.calls(), 0);
     assert_eq!(steps_html(&page), steps);
     assert_eq!(revision_count(&dir), 1);
     let after = read(&app, "/path").await;
@@ -566,7 +576,10 @@ async fn a_hallucinated_id_twice_is_not_usable() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(panel.contains("The reply was not usable."));
+    assert!(
+        panel.contains("The agent named a skill that is not in the catalog. Nothing was changed.")
+    );
+    assert!(!panel.contains("The reply was not usable."));
     assert_eq!(script.calls(), 2);
     assert_eq!(revision_count(&dir), 1);
 }
@@ -581,7 +594,12 @@ struct RuleCase {
     name: &'static str,
     body: &'static str,
     prepare: Prep,
+    notice: &'static str,
 }
+
+const UNUSABLE: &str = "The reply was not usable.";
+const UNKNOWN_SKILL: &str =
+    "The agent named a skill that is not in the catalog. Nothing was changed.";
 
 async fn prepare(app: &Router, dir: &Path, kind: Prep) {
     match kind {
@@ -627,36 +645,43 @@ async fn adjustments_that_break_the_rules_are_not_usable() {
             name: "learn to skip",
             body: r#"{"adjustments":[{"skill_id":2004,"action":"skip","because_skill_id":26,"reason":"too far"}]}"#,
             prepare: Prep::Nothing,
+            notice: UNUSABLE,
         },
         RuleCase {
             name: "started step",
             body: r#"{"adjustments":[{"skill_id":2004,"action":"review","because_skill_id":26,"reason":"already started"}]}"#,
             prepare: Prep::Started,
+            notice: UNUSABLE,
         },
         RuleCase {
             name: "no curated transfer",
             body: r#"{"adjustments":[{"skill_id":2000,"action":"review","because_skill_id":26,"reason":"no transfer"}]}"#,
             prepare: Prep::Nothing,
+            notice: UNUSABLE,
         },
         RuleCase {
             name: "unknown because",
             body: r#"{"adjustments":[{"skill_id":2004,"action":"review","because_skill_id":999999,"reason":"invented"}]}"#,
             prepare: Prep::Nothing,
+            notice: UNKNOWN_SKILL,
         },
         RuleCase {
             name: "because is not a transfer source",
             body: r#"{"adjustments":[{"skill_id":2004,"action":"review","because_skill_id":33,"reason":"node is not a source"}]}"#,
             prepare: Prep::Nothing,
+            notice: UNUSABLE,
         },
         RuleCase {
             name: "because is not known",
             body: r#"{"adjustments":[{"skill_id":2004,"action":"review","because_skill_id":26,"reason":"only aware"}]}"#,
             prepare: Prep::Unaware,
+            notice: UNUSABLE,
         },
         RuleCase {
             name: "duplicate",
             body: r#"{"adjustments":[{"skill_id":2004,"action":"review","because_skill_id":26,"reason":"once"},{"skill_id":2004,"action":"review","because_skill_id":26,"reason":"twice"}]}"#,
             prepare: Prep::Nothing,
+            notice: UNUSABLE,
         },
     ];
     for case in cases {
@@ -672,7 +697,7 @@ async fn adjustments_that_break_the_rules_are_not_usable() {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{}", case.name);
-        assert!(panel.contains("The reply was not usable."), "{}", case.name);
+        assert!(panel.contains(case.notice), "{}", case.name);
         assert!(!panel.contains(">Apply</button>"), "{}", case.name);
         assert_unchanged(&dir, before);
     }
@@ -763,5 +788,106 @@ async fn a_bad_coach_form_is_422() {
     let (status, body, _) = send(&app, post("/path/agent", "nope=1")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(body.contains("The form could not be read."));
+    assert_eq!(revision_count(&dir), 1);
+}
+
+#[tokio::test]
+async fn apply_after_the_profile_changes_is_rejected() {
+    let dir = fresh_dir();
+    let app = scripted(&dir, ScriptedLlm::always(Ok(LlmResponse::new(VALID))), &[]);
+    let id = revision_id(&read(&app, "/path").await);
+    let (status, panel, _) = send(
+        &app,
+        post_partial("/path/agent", &format!("revision_id={id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(panel.contains(">Apply</button>"));
+
+    let (status, _, location) = send(&app, post("/profile/skill", "skill_id=26&level=aware")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/profile"));
+
+    let (status, page, _) = send(
+        &app,
+        post("/path/agent/apply", &format!("revision_id={id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("could not be applied"));
+    assert_eq!(revision_count(&dir), 1);
+}
+
+#[tokio::test]
+async fn a_failure_clears_an_earlier_proposal() {
+    let dir = fresh_dir();
+    let script = ScriptedLlm::steps(vec![Ok(LlmResponse::new(VALID)), Err(LlmError::Timeout)]);
+    let app = scripted(
+        &dir,
+        script,
+        &[(LLM_RETRIES, "0"), (LLM_TIMEOUT_MS, "1000")],
+    );
+    let id = revision_id(&read(&app, "/path").await);
+    let (status, panel, _) = send(
+        &app,
+        post_partial("/path/agent", &format!("revision_id={id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(panel.contains(">Apply</button>"));
+
+    let (status, panel, _) = send(
+        &app,
+        post_partial("/path/agent", &format!("revision_id={id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(panel.contains("The model call timed out (limit 1 s, 1 try)."));
+    assert!(!panel.contains(">Apply</button>"));
+    let (status, page, _) = send(
+        &app,
+        post("/path/agent/apply", &format!("revision_id={id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("This page was out of date, so nothing was changed."));
+    assert_eq!(revision_count(&dir), 1);
+}
+
+#[tokio::test]
+async fn chaos_bad_ids_names_an_unknown_skill() {
+    let dir = fresh_dir();
+    let script = ScriptedLlm::always(Ok(LlmResponse::new(VALID)));
+    let app = scripted(&dir, script.clone(), &[(LLM_CHAOS, "bad_ids")]);
+    let id = revision_id(&read(&app, "/path").await);
+    let (status, panel, _) = send(
+        &app,
+        post_partial("/path/agent", &format!("revision_id={id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        panel.contains("The agent named a skill that is not in the catalog. Nothing was changed.")
+    );
+    assert!(!panel.contains("The reply was not usable."));
+    assert!(!panel.contains(">Apply</button>"));
+    assert_eq!(script.calls(), 0);
+    assert_eq!(revision_count(&dir), 1);
+}
+
+#[tokio::test]
+async fn an_extra_wire_field_is_not_an_empty_success() {
+    let dir = fresh_dir();
+    let body = r#"{"adjustments":[],"note":"extra"}"#;
+    let app = scripted(&dir, ScriptedLlm::always(Ok(LlmResponse::new(body))), &[]);
+    let id = revision_id(&read(&app, "/path").await);
+    let (status, panel, _) = send(
+        &app,
+        post_partial("/path/agent", &format!("revision_id={id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(panel.contains("The reply was not usable."));
+    assert!(!panel.contains("The agent found nothing to change."));
     assert_eq!(revision_count(&dir), 1);
 }

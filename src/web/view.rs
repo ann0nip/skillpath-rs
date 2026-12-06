@@ -88,6 +88,7 @@ struct ProposalRow {
     before: &'static str,
     after: &'static str,
     because: String,
+    curated: String,
     reason: String,
 }
 
@@ -986,11 +987,24 @@ fn preview(
                 before,
                 after: action_label(adjustment.action),
                 because: skill_name(&state.catalog, adjustment.because),
+                curated: curated_transfer(&state.catalog, adjustment.skill_id, adjustment.because),
                 reason: adjustment.reason.trim().to_owned(),
             }
         })
         .collect();
     Ok((true, totals, rows))
+}
+
+fn curated_transfer(catalog: &Catalog, skill: SkillId, because: SkillId) -> String {
+    catalog
+        .meta(skill)
+        .and_then(|meta| {
+            meta.transfers_from
+                .iter()
+                .find(|transfer| transfer.from == because)
+                .map(|transfer| transfer.why.clone())
+        })
+        .unwrap_or_default()
 }
 
 fn render(template: &impl Template) -> Result<String, AppError> {

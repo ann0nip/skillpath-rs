@@ -24,6 +24,7 @@ action is the new action: "review" or "skip".
 Make a step exactly one level cheaper: learn becomes review, or review becomes skip. Never learn to skip. Do not add steps. Do not reorder.
 Only change a step that has a curated transfer from a skill the learner already knows. Cite that source skill as because_skill_id.
 reason is one sentence, at most 200 characters.
+Write reason in your own words about this learner: name their years with the cited skill and why that is enough. Do not copy the transfer note.
 If nothing is justified, reply {"adjustments":[]}."#;
 
 /// What the model must return. No default: a missing list is a bad reply.
@@ -347,4 +348,20 @@ fn clip(text: &str, max_chars: usize) -> &str {
         .map(|(index, _)| index)
         .unwrap_or(text.len());
     text[..end].trim()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentReply, WireAdjustment};
+
+    #[test]
+    fn the_wire_format_rejects_unknown_fields() {
+        assert!(serde_json::from_str::<AgentReply>(r#"{"adjustments":[]}"#).is_ok());
+        assert!(serde_json::from_str::<AgentReply>(r#"{"adjustments":[],"extra":1}"#).is_err());
+        assert!(serde_json::from_str::<AgentReply>("{}").is_err());
+        let extra = r#"{"skill_id":1,"action":"review","because_skill_id":2,"reason":"because","extra":true}"#;
+        assert!(serde_json::from_str::<WireAdjustment>(extra).is_err());
+        let ok = r#"{"skill_id":1,"action":"review","because_skill_id":2,"reason":"because"}"#;
+        assert!(serde_json::from_str::<WireAdjustment>(ok).is_ok());
+    }
 }
