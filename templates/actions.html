@@ -1,6 +1,6 @@
 <div id="today-actions">
   {% if started %}
-    <p class="started">Started. Mark it done when you finish.</p>
+    <p class="started" role="status">Started. Mark it done when you finish.</p>
   {% else %}
     <button type="button" class="secondary" hx-get="/today/start" hx-target="#today-actions" hx-swap="outerHTML">Start</button>
   {% endif %}

@@ -7,7 +7,7 @@ use crate::config::ChaosMode;
 use crate::domain::{
     apply_adjustments, gap, is_study_day, missed_day_available, next_block, plan_goal,
     render_reason, revision_diff, Action, Catalog, GapItem, Goal, Level, Origin, PlanRevision,
-    Profile, RevisionSource, SkillId, StepChange,
+    Profile, Reason, RevisionSource, SkillId, StepChange,
 };
 use askama::Template;
 use axum::http::{header, StatusCode};
@@ -62,6 +62,10 @@ struct SkillRow {
 struct GapRow {
     name: String,
     detail: String,
+    /// The known skill a curated transfer comes from. Empty when there is none.
+    head_start: String,
+    action: &'static str,
+    minutes: u16,
 }
 
 struct BlockRow {
@@ -114,7 +118,8 @@ struct LiveTemplate {
     error: String,
     skills: Vec<SkillRow>,
     options: Vec<SkillChoice>,
-    gap: Vec<GapRow>,
+    head_start: Vec<GapRow>,
+    to_learn: Vec<GapRow>,
     goal_name: String,
 }
 
@@ -184,8 +189,9 @@ struct PathTemplate {
 struct GapTemplate {
     chrome: Chrome,
     has_profile: bool,
-    goal_name: String,
-    rows: Vec<GapRow>,
+    live: String,
+    has_plan: bool,
+    revision_id: u64,
 }
 
 #[derive(Template)]
@@ -193,6 +199,8 @@ struct GapTemplate {
 struct ProgressTemplate {
     chrome: Chrome,
     has_plan: bool,
+    show_diff: bool,
+    diff: String,
     remaining: u32,
     eta: String,
     done: Vec<String>,
@@ -238,18 +246,16 @@ pub fn profile(state: &AppState, notice: Option<&str>) -> Result<Response, AppEr
 pub fn gap_page(state: &AppState) -> Result<Response, AppError> {
     let snap = state.store.current()?;
     let chrome = chrome(state, "Gap", None);
-    let (has_profile, goal_name, rows) = match snap.profile.as_ref() {
-        Some(profile) => {
-            let goal = goal_of(state, &profile.goal_id)?;
-            (true, goal.name.clone(), gap_rows(state, profile)?)
-        }
-        None => (false, String::new(), Vec::new()),
+    let live = match snap.profile {
+        Some(_) => render(&live_template(state, &snap, None)?)?,
+        None => String::new(),
     };
     let body = render(&GapTemplate {
         chrome,
-        has_profile,
-        goal_name,
-        rows,
+        has_profile: snap.profile.is_some(),
+        live,
+        has_plan: snap.latest().is_some(),
+        revision_id: snap.latest().map(|revision| revision.id.0).unwrap_or(0),
     })?;
     Ok(page(StatusCode::OK, body))
 }
@@ -267,7 +273,8 @@ pub fn path_with_coach(
 }
 
 pub fn agent_fragment(state: &AppState, message: Option<&str>) -> Result<Response, AppError> {
-    let mut body = panel_html(state, message)?;
+    let snap = state.store.current()?;
+    let mut body = panel_html(state, &snap, message)?;
     body.push('\n');
     body.push_str(&status_banner_oob(state));
     Ok(page(StatusCode::OK, body))
@@ -291,7 +298,7 @@ fn render_path(
     let snap = state.store.current()?;
     let chrome = chrome(state, "Path", notice);
     let diff = diff_html(snap.revisions(), &state.catalog)?;
-    let agent_panel = panel_html(state, coach_message)?;
+    let agent_panel = panel_html(state, &snap, coach_message)?;
     let body = match snap.latest() {
         Some(latest) => {
             let profile = snap
@@ -353,12 +360,15 @@ fn render_path(
 pub fn progress_page(state: &AppState) -> Result<Response, AppError> {
     let snap = state.store.current()?;
     let chrome = chrome(state, "Progress", None);
+    let diff = diff_html(snap.revisions(), &state.catalog)?;
     let body = match snap.latest() {
         Some(latest) => {
             let (done, next, later) = progress_lists(&state.catalog, latest);
             render(&ProgressTemplate {
                 chrome,
                 has_plan: true,
+                show_diff: diff.is_some(),
+                diff: diff.unwrap_or_default(),
                 remaining: latest.plan.remaining_minutes,
                 eta: latest.plan.eta.to_string(),
                 done,
@@ -370,6 +380,8 @@ pub fn progress_page(state: &AppState) -> Result<Response, AppError> {
         None => render(&ProgressTemplate {
             chrome,
             has_plan: false,
+            show_diff: false,
+            diff: String::new(),
             remaining: 0,
             eta: String::new(),
             done: Vec::new(),
@@ -387,7 +399,8 @@ pub fn live(state: &AppState, error: Option<&str>) -> Result<Response, AppError>
     } else {
         StatusCode::OK
     };
-    let body = render(&live_template(state, error)?)?;
+    let snap = state.store.current()?;
+    let body = render(&live_template(state, &snap, error)?)?;
     Ok(page(status, body))
 }
 
@@ -505,7 +518,7 @@ fn profile_page(
                 date_text(profile.availability.target_date),
                 Some(profile.goal_id.as_str()),
                 hint.to_owned(),
-                render(&live_template(state, None)?)?,
+                render(&live_template(state, snap, None)?)?,
             )
         }
         None => (60, 5, String::new(), None, String::new(), String::new()),
@@ -525,25 +538,31 @@ fn profile_page(
     Ok(page(StatusCode::OK, body))
 }
 
-fn live_template(state: &AppState, error: Option<&str>) -> Result<LiveTemplate, AppError> {
-    let snap = state.store.current()?;
+fn live_template(
+    state: &AppState,
+    snap: &super::store::Memory,
+    error: Option<&str>,
+) -> Result<LiveTemplate, AppError> {
     let Some(profile) = snap.profile.as_ref() else {
         return Ok(LiveTemplate {
             show_error: true,
             error: error.unwrap_or("Save a profile first.").to_owned(),
             skills: Vec::new(),
             options: skill_choices(&state.catalog),
-            gap: Vec::new(),
+            head_start: Vec::new(),
+            to_learn: Vec::new(),
             goal_name: String::new(),
         });
     };
     let goal = goal_of(state, &profile.goal_id)?;
+    let (head_start, to_learn) = gap_rows(state, profile)?;
     Ok(LiveTemplate {
         show_error: error.is_some(),
         error: error.unwrap_or("").to_owned(),
         skills: skill_rows(&state.catalog, profile),
         options: skill_choices(&state.catalog),
-        gap: gap_rows(state, profile)?,
+        head_start,
+        to_learn,
         goal_name: goal.name.clone(),
     })
 }
@@ -722,19 +741,49 @@ fn day_phrase(days: i64) -> String {
     format!("{} {word}", signed(days))
 }
 
-fn gap_rows(state: &AppState, profile: &Profile) -> Result<Vec<GapRow>, AppError> {
+/// The gap, split into rows with a head start from a known skill and the rest.
+/// Action, minutes and the head start come from the rules plan for the current
+/// profile, so the gap reads the same as the path an update would build.
+fn gap_rows(state: &AppState, profile: &Profile) -> Result<(Vec<GapRow>, Vec<GapRow>), AppError> {
     let goal = goal_of(state, &profile.goal_id)?;
     let gap = gap(profile, goal, &state.catalog)?;
+    let plan = plan_goal(
+        profile,
+        goal,
+        &state.catalog,
+        state.config.block_minutes,
+        state.clock.today(),
+    )?;
     let mut rows: Vec<_> = gap
         .skills
         .iter()
-        .map(|item| GapRow {
-            name: skill_name(&state.catalog, item.skill_id),
-            detail: gap_detail(item),
+        .map(|item| {
+            // The plan covers every gap skill, so a missing step is not expected.
+            let step = plan
+                .steps
+                .iter()
+                .find(|step| step.skill_id == item.skill_id);
+            GapRow {
+                name: skill_name(&state.catalog, item.skill_id),
+                detail: gap_detail(item),
+                head_start: step
+                    .and_then(|step| transfer_source(&step.reason))
+                    .map(|from| skill_name(&state.catalog, from))
+                    .unwrap_or_default(),
+                action: step.map_or("Learn", |step| action_label(step.action)),
+                minutes: step.map_or(0, |step| step.minutes),
+            }
         })
         .collect();
     rows.sort_by(|left, right| left.name.cmp(&right.name));
-    Ok(rows)
+    Ok(rows.into_iter().partition(|row| !row.head_start.is_empty()))
+}
+
+fn transfer_source(reason: &Reason) -> Option<SkillId> {
+    match reason {
+        Reason::FullTransfer { from, .. } | Reason::PartialTransfer { from, .. } => Some(*from),
+        _ => None,
+    }
 }
 
 fn gap_detail(item: &GapItem) -> String {
@@ -756,7 +805,7 @@ fn skill_rows(catalog: &Catalog, profile: &Profile) -> Vec<SkillRow> {
             years: skill
                 .years
                 .map(|years| years.to_string())
-                .unwrap_or_else(|| "—".to_owned()),
+                .unwrap_or_default(),
             origin: origin_label(skill.origin).to_owned(),
         })
         .collect();
@@ -899,8 +948,13 @@ fn demo_controls(state: &AppState) -> Option<DemoControls> {
     })
 }
 
-fn panel_html(state: &AppState, message: Option<&str>) -> Result<String, AppError> {
-    let snap = state.store.current()?;
+/// The coach panel for `snap`. Callers pass the snapshot they already read, so
+/// one page shows one state of the store.
+fn panel_html(
+    state: &AppState,
+    snap: &super::store::Memory,
+    message: Option<&str>,
+) -> Result<String, AppError> {
     let action_seconds = state.config.llm.action_timeout.as_secs();
     let Some(latest) = snap.latest() else {
         return render(&AgentPanelTemplate {

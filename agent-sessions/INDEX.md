@@ -28,6 +28,14 @@
 | 2026-12-06_batch-2f_claude.jsonl | claude | 2f | #15 | Brief F review before the cloud agent run |
 | 2026-12-06_batch-2f_claude_2.jsonl | claude | 2f | #15, #16 | PR #15 review and re-review, posted on the PR; the PR review rule for PR #16 |
 | 2026-12-06_batch-2g_claude.jsonl | claude | 2g | none | Read-only audit of main at d528aee before the demo video |
+| 2026-12-06_batch-2h_claude_2.jsonl | claude | 2h | #17 | Compliance batch: redaction rules, session re-export, work log and README fixes |
+| 2026-12-06_batch-2i_claude.jsonl | claude | 2i | #18 | Idiomatic Rust refactor, one commit per item |
+| 2026-12-06_batch-2i_claude_2.jsonl | claude | 2i | #18 | PR #18 first review, posted on the PR; exported later because its batch name was rejected |
+| 2026-12-06_batch-2i_claude_3.jsonl | claude | 2i | #18 | PR #18 blocking fix (cancelled store edit) and three nits |
+
+Every Claude log above was re-redacted on 2026-12-06 by re-exporting it from its transcript, after the PR #19 review: the remote session id in `bridgeSessionId` became `<id>`, and the `api-request-shape` and `api-request-blob` records, which held the harness system prompt and the global user instructions, were dropped.
+
+There is no `2026-12-06_batch-2h_claude.jsonl`: the session-end hook wrote a session from another tool, unrelated to this repo, under that name, and it was not committed.
 
 PR #7 sessions that discuss the account-object rules are not included: their synthetic test data is blocked by the scan by design.
 

@@ -1,19 +1,32 @@
 {% extends "layout.html" %}
+{% block page %}gap{% endblock %}
 {% block content %}
-<h1>Gap</h1>
+<div class="page-head">
+  <p class="eyebrow">Capability 2 of 5 · Gap analysis</p>
+  <h1>Gap</h1>
+  <p class="lede">What your goal needs that you do not have yet, read from the skill graph. Add, remove or change a skill here and the gap updates in place.</p>
+</div>
 {% if !has_profile %}
-  <p>Save a profile first.</p>
+  <div class="card">
+    <p class="empty">Save a profile first.</p>
+    <p><a class="btn" href="/">Set up your profile</a></p>
+  </div>
 {% else %}
-  <p>Still to cover for {{ goal_name }}.</p>
-  {% if rows.len() == 0 %}
-    <p>Nothing is missing for this goal.</p>
-  {% else %}
-    <ul>
-      {% for row in rows %}
-        <li class="gap-skill">{{ row.name }} — {{ row.detail }}</li>
-      {% endfor %}
-    </ul>
-  {% endif %}
-  <p><a href="/profile">Edit skills</a></p>
+  {{ live|safe }}
+  <div class="card cta-bar">
+    {% if has_plan %}
+      <p>Skill edits change the gap now. Your path changes when you update it.</p>
+      <form method="post" action="/plan/update">
+        <input type="hidden" name="revision_id" value="{{ revision_id }}">
+        <button type="submit">Update my path</button>
+      </form>
+    {% else %}
+      <p>When the gap looks right, build your path.</p>
+      <form method="post" action="/plan">
+        <button type="submit">Build my path</button>
+      </form>
+    {% endif %}
+  </div>
+  <p class="hint">Goal and study time are on the <a href="/profile">Profile</a> page.</p>
 {% endif %}
 {% endblock %}

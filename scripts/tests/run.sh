@@ -57,11 +57,13 @@ keyed_shapes=$(mktemp)
 keyed_shapes_dir=$(mktemp -d)
 places=$(mktemp)
 places_dir=$(mktemp -d)
+records=$(mktemp)
+records_dir=$(mktemp -d)
 local_home=$(mktemp -d)
 # bash 3.2 exits 0 when an unbound variable stops a script that has an EXIT
 # trap, and $? in the trap reads 0 too. Tests that stop early would then pass,
 # so the trap exits 1 unless the last line set finished=1.
-trap 'rm -f "$work" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes" "$places"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir" "$places_dir" "$local_home" "$lists_dir"; remove_made_lists; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
+trap 'rm -f "$work" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes" "$places" "$records"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir" "$places_dir" "$records_dir" "$local_home" "$lists_dir"; remove_made_lists; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 
 # The export is built in var/ and moved out only after every check passes. A
 # failed export must leave no temp file there either.
@@ -700,6 +702,76 @@ if failed:
 print("session export test: temp path, session id and project folder redaction ok")
 PY
 
+# A Claude Code remote session id becomes <id>: the bridgeSessionId value of a
+# bridge-session record, whatever its shape, and the cse_ shape anywhere in
+# text, raw or as JSON text inside a string. Sixteen characters after the
+# prefix is the shortest id; fifteen stays. The api-request-shape and
+# api-request-blob records are dropped whole, and a record that only names
+# them stays. The ids are joined at run time, so this file holds none whole.
+remote_head='cse'
+remote_session="${remote_head}_017ABCdefGHIjklMNOpqrs"
+remote_16="${remote_head}_ABCDEFGHIJKLMNOP"
+remote_15="${remote_head}_ABCDEFGHIJKLMNO"
+python3 - "$records" "$remote_session" "$remote_16" "$remote_15" <<'PY'
+import json
+import sys
+
+path, remote, remote_16, remote_15 = sys.argv[1:]
+rows = [
+    {"type": "bridge-session", "case": "bridge", "bridgeSessionId": remote, "lastSequenceNum": 3},
+    {"type": "bridge-session", "case": "bridge_other", "bridgeSessionId": "remote-17"},
+    {"type": "user", "case": "text", "content": "remote " + remote + " done"},
+    {"type": "user", "case": "escaped", "content": "{\"bridgeSessionId\":\"" + remote + "\"}"},
+    {"type": "user", "case": "shortest", "content": remote_16 + " and " + remote_15},
+    {"type": "api-request-shape", "case": "shape", "shape": {"system": [{"type": "text", "text": "prompt"}]}},
+    {"type": "api-request-blob", "case": "blob", "message": {"role": "user", "content": "global rules"}},
+    {"type": "user", "case": "named", "content": "drop api-request-shape and api-request-blob"},
+]
+with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    for row in rows:
+        handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+PY
+records_cmd=("$BASH" scripts/export-session.sh --tool claude --batch 5 --date 2026-12-06 --input "$records" --out-dir "$records_dir")
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  records_cmd+=(--allow-no-gitleaks)
+fi
+if ! records_log=$("${records_cmd[@]}" 2>&1); then
+  echo "session export test: the remote session id and dropped record cases did not export" >&2
+  printf '%s\n' "$records_log" >&2
+  exit 1
+fi
+python3 - "$records_dir/2026-12-06_batch-5_claude.jsonl" "$remote_15" <<'PY'
+import json
+import sys
+
+path, remote_15 = sys.argv[1:]
+with open(path, encoding="utf-8") as handle:
+    rows = {}
+    for line in handle:
+        row = json.loads(line)
+        rows[row.pop("case")] = row
+expected = {
+    "bridge": {"type": "bridge-session", "bridgeSessionId": "<id>", "lastSequenceNum": 3},
+    "bridge_other": {"type": "bridge-session", "bridgeSessionId": "<id>"},
+    "text": {"type": "user", "content": "remote <id> done"},
+    "escaped": {"type": "user", "content": "{\"bridgeSessionId\":\"<id>\"}"},
+    "shortest": {"type": "user", "content": "<id> and " + remote_15},
+    "named": {"type": "user", "content": "drop api-request-shape and api-request-blob"},
+}
+failed = False
+if sorted(rows) != sorted(expected):
+    print("session export test: kept the cases {0}".format(sorted(rows)), file=sys.stderr)
+    failed = True
+for case, want in expected.items():
+    got = rows.get(case)
+    if got != want:
+        print("session export test: {0} came out as {1!r}".format(case, got), file=sys.stderr)
+        failed = True
+if failed:
+    sys.exit(1)
+print("session export test: remote session id redaction and dropped records ok")
+PY
+
 # The name of the folder that holds the repo. local_folder_pattern turns it
 # into a regex, or prints nothing when the name is not safe to match.
 . scripts/lib/local-folder.sh
@@ -1140,6 +1212,17 @@ expect_redaction_hit "a home name after an underscore" "${users_prefix}_${fake}/
 expect_redaction_hit "a home name after a dot" "${home_prefix}.${fake}/y"
 expect_redaction_clean "the placeholders" "${session_head}_id ${session_head}_<id> ${users_prefix}<name> ${users_prefix}... ~/.claude/projects/<path> and -<path> alone"
 echo "session export test: temp path, session id and project folder scan ok"
+
+# The scan fails the remote session id the export replaces above, raw and as
+# JSON text inside a string, and passes the placeholder. Sixteen characters
+# after the prefix is a hit; fifteen is not.
+expect_redaction_hit "a bridgeSessionId value" "{${dq}bridgeSessionId${dq}:${dq}${remote_session}${dq}}"
+expect_redaction_hit "an escaped bridgeSessionId value" "{${content_key}:${dq}{${esc_q}bridgeSessionId${esc_q}:${esc_q}${remote_session}${esc_q}}${dq}}"
+expect_redaction_hit "a remote session id in text" "remote ${remote_session} done"
+expect_redaction_hit "the shortest remote session id" "remote ${remote_16} done"
+expect_redaction_clean "a remote session id one short" "remote ${remote_15} done"
+expect_redaction_clean "the remote session placeholder" "{${dq}bridgeSessionId${dq}:${dq}<id>${dq}} ${remote_head}_abc"
+echo "session export test: remote session id scan ok"
 
 # Every export above read the temp lists: the extra id and the dashed name
 # were replaced. The lists in var/ must be byte for byte what they were.

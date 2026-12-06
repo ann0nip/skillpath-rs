@@ -2,59 +2,110 @@
   {% if show_error %}
     <p class="error" role="alert">{{ error }}</p>
   {% endif %}
-  <section>
-    <h2>Your skills</h2>
-    {% if skills.len() == 0 %}
-      <p>No skills yet. Add one you already know.</p>
-    {% else %}
-      <ul>
-        {% for skill in skills %}
-          <li class="profile-skill">
-            <strong>{{ skill.name }}</strong>
-            <span>{{ skill.level }}</span>
-            <span>{{ skill.years }}</span>
-            <span>{{ skill.origin }}</span>
-            <form method="post" action="/profile/skill/remove" hx-post="/profile/skill/remove" hx-target="#profile-live" hx-swap="outerHTML">
-              <input type="hidden" name="skill_id" value="{{ skill.id }}">
-              <button type="submit" class="secondary">Remove</button>
-            </form>
-          </li>
-        {% endfor %}
-      </ul>
-    {% endif %}
-    <form method="post" action="/profile/skill" hx-post="/profile/skill" hx-target="#profile-live" hx-swap="outerHTML">
-      <label>Skill
-        <input name="skill_id" list="skill-choices" required>
-      </label>
-      <datalist id="skill-choices">
-        {% for option in options %}
-          <option value="{{ option.id }}">{{ option.name }}</option>
-        {% endfor %}
-      </datalist>
-      <label>Level
-        <select name="level">
-          <option value="aware">Aware</option>
-          <option value="working" selected>Working</option>
-          <option value="fluent">Fluent</option>
-        </select>
-      </label>
-      <label>Years (optional)
-        <input name="years" inputmode="numeric" autocomplete="off">
-      </label>
-      <button type="submit">Save skill</button>
-    </form>
-  </section>
-  <section id="gap">
-    <h2>Gap</h2>
-    <p>Still to cover for {{ goal_name }}.</p>
-    {% if gap.len() == 0 %}
-      <p>Nothing is missing for this goal.</p>
-    {% else %}
-      <ul>
-        {% for item in gap %}
-          <li class="gap-skill">{{ item.name }} — {{ item.detail }}</li>
-        {% endfor %}
-      </ul>
-    {% endif %}
-  </section>
+  <ul class="gap-summary" aria-label="Gap at a glance">
+    <li class="stat stat-known"><span class="stat-num">{{ skills.len() }}</span><span class="stat-label">Known<span class="stat-hint">skills in your profile</span></span></li>
+    <li class="stat stat-transfer"><span class="stat-num">{{ head_start.len() }}</span><span class="stat-label">Transferable<span class="stat-hint">missing, with a head start</span></span></li>
+    <li class="stat stat-missing"><span class="stat-num">{{ to_learn.len() }}</span><span class="stat-label">Missing<span class="stat-hint">new to you</span></span></li>
+  </ul>
+  <div class="live-grid">
+    <section class="panel skills-panel" aria-labelledby="skills-title">
+      <div class="panel-head">
+        <h2 id="skills-title">Your skills</h2>
+        <span class="count">{{ skills.len() }}</span>
+      </div>
+      <p class="panel-sub">What you already know. Change a level and the gap updates at once.</p>
+      {% if skills.len() == 0 %}
+        <p class="empty">No skills yet. Add one you already know.</p>
+      {% else %}
+        <ul class="skill-list">
+          {% for skill in skills %}
+            <li class="profile-skill">
+              <span>
+                <span class="skill-name">{{ skill.name }}</span>
+                <span class="skill-meta">{% if skill.years.is_empty() %}Years not set{% else %}{{ skill.years }} years{% endif %}{% if skill.origin != "User" %} · from {{ skill.origin }}{% endif %}</span>
+              </span>
+              <form class="level-form" method="post" action="/profile/skill" hx-post="/profile/skill" hx-trigger="change" hx-target="#profile-live" hx-swap="outerHTML">
+                <input type="hidden" name="skill_id" value="{{ skill.id }}">
+                <input type="hidden" name="years" value="{{ skill.years }}">
+                <label class="sr-only" for="level-{{ skill.id }}">Level for {{ skill.name }}</label>
+                <select id="level-{{ skill.id }}" name="level">
+                  <option value="aware"{% if skill.level == "Aware" %} selected{% endif %}>Aware</option>
+                  <option value="working"{% if skill.level == "Working" %} selected{% endif %}>Working</option>
+                  <option value="fluent"{% if skill.level == "Fluent" %} selected{% endif %}>Fluent</option>
+                </select>
+              </form>
+              <form class="remove-form" method="post" action="/profile/skill/remove" hx-post="/profile/skill/remove" hx-target="#profile-live" hx-swap="outerHTML">
+                <input type="hidden" name="skill_id" value="{{ skill.id }}">
+                <button type="submit" class="ghost" aria-label="Remove {{ skill.name }}">Remove</button>
+              </form>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      <form class="add-skill" method="post" action="/profile/skill" hx-post="/profile/skill" hx-target="#profile-live" hx-swap="outerHTML">
+        <h3 class="add-skill-title">Add a skill</h3>
+        <label class="field-skill">Skill
+          <input name="skill_id" list="skill-choices" required placeholder="Type a name, then pick it" autocomplete="off">
+        </label>
+        <datalist id="skill-choices">
+          {% for option in options %}
+            <option value="{{ option.id }}">{{ option.name }}</option>
+          {% endfor %}
+        </datalist>
+        <label>Level
+          <select name="level">
+            <option value="aware">Aware</option>
+            <option value="working" selected>Working</option>
+            <option value="fluent">Fluent</option>
+          </select>
+        </label>
+        <label>Years
+          <input name="years" inputmode="numeric" autocomplete="off" placeholder="Optional">
+        </label>
+        <button type="submit">Save skill</button>
+      </form>
+    </section>
+    <section id="gap">
+      <div class="panel-head">
+        <h2>Gap</h2>
+        <span class="count">{{ head_start.len() + to_learn.len() }}</span>
+      </div>
+      <p class="panel-sub">Still to cover for {{ goal_name }}.</p>
+      {% if head_start.len() + to_learn.len() == 0 %}
+        <p class="done-state">Nothing is missing for this goal.</p>
+      {% endif %}
+      {% if head_start.len() > 0 %}
+        <div class="gap-group group-transfer">
+          <h3 class="gap-group-title"><span class="dot" aria-hidden="true"></span>Transferable · a skill you know gives a head start</h3>
+          <ul class="gap-list">
+            {% for item in head_start %}
+              <li class="gap-skill is-transfer">
+                <div class="gap-top">
+                  <span class="gap-name">{{ item.name }}</span>
+                  <span class="chip chip-transfer">From {{ item.head_start }}</span>
+                </div>
+                <p class="gap-detail">{{ item.detail }} · {{ item.action }} {{ item.minutes }} min</p>
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+      {% if to_learn.len() > 0 %}
+        <div class="gap-group group-missing">
+          <h3 class="gap-group-title"><span class="dot" aria-hidden="true"></span>Missing · new to you</h3>
+          <ul class="gap-list">
+            {% for item in to_learn %}
+              <li class="gap-skill is-missing">
+                <div class="gap-top">
+                  <span class="gap-name">{{ item.name }}</span>
+                  <span class="chip chip-{{ item.action|lower }}">{{ item.action }} {{ item.minutes }} min</span>
+                </div>
+                <p class="gap-detail">{{ item.detail }}</p>
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+    </section>
+  </div>
 </div>

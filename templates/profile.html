@@ -1,38 +1,75 @@
 {% extends "layout.html" %}
+{% block page %}profile{% endblock %}
 {% block content %}
-<h1>{{ chrome.title }}</h1>
-{% if !has_profile %}
-  <p>Pick a goal and how much time you have. Skills come next, one at a time.</p>
-  <form method="post" action="/profile">
-    {% include "goal_fields.html" %}
-    {% include "availability_fields.html" %}
-    <button type="submit">Save profile</button>
-  </form>
-{% else %}
-  <p class="hint">{{ hint }}</p>
-  {{ live|safe }}
-  <h2>Availability</h2>
-  <form method="post" action="/profile/availability">
-    {% include "availability_fields.html" %}
-    <button type="submit">Save availability</button>
-  </form>
-  <h2>Goal</h2>
-  <form method="post" action="/profile/goal">
-    {% include "goal_fields.html" %}
-    {% if has_plan %}
-      <input type="hidden" name="revision_id" value="{{ revision_id }}">
-    {% endif %}
-    <button type="submit">Change goal</button>
-  </form>
-  {% if has_plan %}
-    <form method="post" action="/plan/update">
-      <input type="hidden" name="revision_id" value="{{ revision_id }}">
-      <button type="submit">Update my path</button>
-    </form>
+<div class="page-head">
+  <p class="eyebrow">Capability 1 of 5 · Skill profile</p>
+  <h1>{{ chrome.title }}</h1>
+  {% if has_profile %}
+    <p class="lede">{{ hint }}</p>
   {% else %}
-    <form method="post" action="/plan">
-      <button type="submit">Build my path</button>
-    </form>
+    <p class="lede">Pick a goal and how much time you have. Skills come next, one at a time.</p>
   {% endif %}
+</div>
+{% if !has_profile %}
+  <div class="profile-layout">
+    <section class="card" aria-labelledby="setup-title">
+      <h2 id="setup-title">Your goal and your time</h2>
+      <form method="post" action="/profile" class="form-stack">
+        {% include "goal_fields.html" %}
+        <div class="form-row">
+          {% include "availability_fields.html" %}
+        </div>
+        <div><button type="submit">Save profile</button></div>
+      </form>
+    </section>
+    <aside class="card" aria-labelledby="how-title">
+      <h2 id="how-title">How it works</h2>
+      <ol class="coach-how">
+        <li>Profile: your goal, time, and the skills you know.</li>
+        <li>Gap: what the goal needs that you do not have yet.</li>
+        <li>Path: ordered steps, shorter where a known skill transfers.</li>
+        <li>Today: one study block at a time, and your progress.</li>
+        <li>Coach: an LLM proposes cheaper steps; you decide.</li>
+      </ol>
+    </aside>
+  </div>
+{% else %}
+  <div class="profile-layout">
+    {{ live|safe }}
+    <aside class="profile-aside" aria-label="Goal, time and path">
+      <section class="card" aria-labelledby="goal-title">
+        <h2 id="goal-title">Goal</h2>
+        <form method="post" action="/profile/goal" class="form-stack">
+          {% include "goal_fields.html" %}
+          {% if has_plan %}
+            <input type="hidden" name="revision_id" value="{{ revision_id }}">
+          {% endif %}
+          <div><button type="submit" class="secondary">Change goal</button></div>
+        </form>
+      </section>
+      <section class="card" aria-labelledby="time-title">
+        <h2 id="time-title">Availability</h2>
+        <form method="post" action="/profile/availability" class="form-stack">
+          {% include "availability_fields.html" %}
+          <div><button type="submit" class="secondary">Save availability</button></div>
+        </form>
+      </section>
+      <section class="card" aria-labelledby="next-title">
+        <h2 id="next-title">Your path</h2>
+        {% if has_plan %}
+          <p class="hint">Skill edits change the gap now. The path changes when you update it.</p>
+          <form method="post" action="/plan/update">
+            <input type="hidden" name="revision_id" value="{{ revision_id }}">
+            <button type="submit">Update my path</button>
+          </form>
+        {% else %}
+          <p class="hint">When the gap looks right, build the path.</p>
+          <form method="post" action="/plan">
+            <button type="submit">Build my path</button>
+          </form>
+        {% endif %}
+      </section>
+    </aside>
+  </div>
 {% endif %}
 {% endblock %}

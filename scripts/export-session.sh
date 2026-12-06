@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Export one agent session to agent-sessions/YYYY-MM-DD_batch-<n>_<tool>.jsonl
 # and replace home and temp paths, project folder names, emails, ids, and
-# token-shaped strings with placeholders.
+# token-shaped strings with placeholders. The api-request-shape and
+# api-request-blob records are dropped: they hold the harness system prompt
+# and the global user instructions, not the session.
 # The date is the session start in UTC, or --date. Prefer --input.
 # The Claude folder lookup is only a fallback.
 set -euo pipefail
@@ -204,6 +206,14 @@ temp_re = re.compile(
 # A Claude Code session id, as in a claude.ai/code link.
 session_word = "session"
 claude_session_re = re.compile(session_word + r"_[A-Za-z0-9]{16,}")
+# A Claude Code remote session id, as in the bridgeSessionId of a
+# bridge-session record. Its suffix is the claude.ai/code session id.
+remote_word = "cse"
+remote_session_re = re.compile(remote_word + r"_[A-Za-z0-9]{16,}")
+bridge_key = "bridgeSessionId"
+# Whole records that are not the session: the harness system prompt and the
+# global user instructions, sent with every request.
+dropped_types = ("api-request-shape", "api-request-blob")
 # A Claude project folder name: the repo path with every character that is
 # not a letter or digit written as "-". The whole name goes, so the folders
 # between the home folder and the repo do not show. The account segment may
@@ -343,6 +353,7 @@ def redact_text(text):
     text = uuid_re.sub("<id>", text)
     text = node_re.sub("<id>", text)
     text = claude_session_re.sub(session_word + "_<id>", text)
+    text = remote_session_re.sub("<id>", text)
     for literal in extra_ids:
         text = text.replace(literal, "<id>")
     if repo and repo not in ("/", ""):
@@ -390,6 +401,9 @@ def redact_keyed(key, item):
     # Any account value but null or a flag, including a nested object.
     if key == account_key and item is not None and not isinstance(item, bool):
         return "<id>"
+    # The remote session id, whatever its shape.
+    if key == bridge_key and item is not None and not isinstance(item, bool):
+        return "<id>"
     return redact(item)
 
 
@@ -415,15 +429,19 @@ with open(dst, "w", encoding="utf-8", newline="\n") as handle:
                 file=sys.stderr,
             )
             sys.exit(1)
+        # A dropped record still counts for the date, so the file name does
+        # not change.
         if report_date:
             walk(obj)
+        if isinstance(obj, dict) and obj.get("type") in dropped_types:
+            continue
         encoded = json.dumps(redact(obj), ensure_ascii=False, separators=(",", ":"))
         json.loads(encoded)
         handle.write(encoded + "\n")
         written += 1
 
 if written == 0:
-    print("export-session: input had no JSON lines", file=sys.stderr)
+    print("export-session: input had no JSON lines to keep", file=sys.stderr)
     sys.exit(1)
 if report_date and earliest is not None:
     print(earliest)

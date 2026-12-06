@@ -1,37 +1,72 @@
 {% extends "layout.html" %}
+{% block page %}path{% endblock %}
 {% block content %}
-<h1>Path</h1>
+<div class="page-head">
+  <p class="eyebrow">Capability 3 of 5 · Learning path</p>
+  <h1>Path</h1>
+  <p class="lede">Every step to your goal, in order, with the time each one takes. Skills you know are skipped, and a skill that transfers makes its step shorter.</p>
+</div>
 {% if !has_plan %}
-  <p>Build a path from the home page first.</p>
+  <div class="card">
+    <p class="empty">Build a path from the home page first.</p>
+    <p><a class="btn" href="/">Go to setup</a></p>
+  </div>
 {% else %}
-  {{ agent_panel|safe }}
-  {{ totals|safe }}
-  <p>Remaining: {{ remaining }} min · Finishes {{ eta }}</p>
-  {% if show_target %}
-    <p>Target date: {{ target_date }}. It is kept with the profile and does not move the schedule.</p>
-  {% endif %}
-  <p class="hint">Study blocks are at most {{ block_minutes }} minutes.</p>
-  {% if show_diff %}{{ diff|safe }}{% endif %}
-  <ol id="path-steps">
-    {% for step in steps %}
-      <li class="step" data-skill="{{ step.id }}" data-action="{{ step.action }}" data-minutes="{{ step.minutes }}">
-        <h2>{{ step.name }}</h2>
-        {% if step.kept %}
-          <p class="kept">from your previous goal</p>
-        {% endif %}
-        <p>{{ step.action_label }} · {{ step.minutes }} min{% if step.from_agent %} · <span class="badge">{{ step.origin }}</span>{% endif %}</p>
-        <p>{{ step.reason }}</p>
-        <ul>
-          {% for block in step.blocks %}
-            <li>{{ block.label }} · {{ block.minutes }} min{% if block.done %} · done{% endif %}</li>
-          {% endfor %}
+  <div class="path-layout">
+    <div class="path-summary">
+      {% if show_diff %}{{ diff|safe }}{% endif %}
+      <section class="card" aria-labelledby="time-title">
+        <h2 id="time-title" class="sr-only">Time</h2>
+        {{ totals|safe }}
+        <div class="facts">
+          <p>Remaining: {{ remaining }} min · Finishes {{ eta }}</p>
+          {% if show_target %}
+            <p>Target date: {{ target_date }}. It is kept with the profile and does not move the schedule.</p>
+          {% endif %}
+          <p class="hint">Study blocks are at most {{ block_minutes }} minutes.</p>
+        </div>
+      </section>
+    </div>
+    <aside class="path-aside" aria-label="Path coach">
+      {{ agent_panel|safe }}
+    </aside>
+    <section class="path-steps" aria-labelledby="steps-title">
+      <div class="steps-head">
+        <h2 id="steps-title">Steps</h2>
+        <ul class="legend" aria-label="Step types">
+          <li><span class="chip chip-learn">Learn</span> new to you</li>
+          <li><span class="chip chip-review">Review</span> a shorter pass</li>
+          <li><span class="chip chip-skip">Skip</span> already known</li>
         </ul>
-      </li>
-    {% endfor %}
-  </ol>
-  <form method="post" action="/plan/update">
-    <input type="hidden" name="revision_id" value="{{ revision_id }}">
-    <button type="submit">Update my path</button>
-  </form>
+      </div>
+      <ol id="path-steps">
+        {% for step in steps %}
+          <li class="step" data-skill="{{ step.id }}" data-action="{{ step.action }}" data-minutes="{{ step.minutes }}">
+            <div class="step-head">
+              <h3 class="step-name">{{ step.name }}</h3>
+              {% if step.from_agent %}<span class="badge">{{ step.origin }}</span>{% endif %}
+              <span class="chip chip-{{ step.action }}">{{ step.action_label }}</span>
+              <span class="step-min">{{ step.minutes }} min</span>
+            </div>
+            {% if step.kept %}
+              <p class="kept">from your previous goal</p>
+            {% endif %}
+            <p class="step-reason">{{ step.reason }}</p>
+            {% if step.blocks.len() > 0 %}
+              <ul class="blocks" aria-label="Study blocks for {{ step.name }}">
+                {% for block in step.blocks %}
+                  <li{% if block.done %} class="is-done"{% endif %}>{{ block.label }} · {{ block.minutes }} min{% if block.done %} · done{% endif %}</li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ol>
+      <form method="post" action="/plan/update" class="update-form">
+        <input type="hidden" name="revision_id" value="{{ revision_id }}">
+        <button type="submit" class="secondary">Update my path</button>
+      </form>
+    </section>
+  </div>
 {% endif %}
 {% endblock %}

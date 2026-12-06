@@ -1,33 +1,57 @@
-<section id="agent-panel">
-  <h2>Path coach</h2>
-  {% if show_form %}
-    <form method="post" action="/path/agent">
-      <input type="hidden" name="revision_id" value="{{ revision_id }}">
-      <button type="submit"
-              hx-post="/path/agent"
-              hx-target="#agent-panel"
-              hx-swap="outerHTML"
-              hx-indicator="#agent-wait"
-              hx-disabled-elt="this">Review my path with the agent</button>
-      <p id="agent-wait" class="htmx-indicator hint">Asking the agent… (up to {{ action_seconds }} s)</p>
-    </form>
-  {% endif %}
-  {% if show_message %}
-    <p class="notice" id="agent-message">{{ message }}</p>
-  {% endif %}
-  {% if show_apply %}
-    {{ totals|safe }}
-    <ul>
-      {% for row in rows %}
-        <li>{{ row.name }}: {{ row.before }} to {{ row.after }}, because {{ row.because }}.
-          <p>Curated: {{ row.curated }}</p>
-          <p>Agent: {{ row.reason }}</p>
-        </li>
-      {% endfor %}
-    </ul>
-    <form method="post" action="/path/agent/apply">
-      <input type="hidden" name="revision_id" value="{{ revision_id }}">
-      <button type="submit">Apply</button>
-    </form>
-  {% endif %}
+<section id="agent-panel" aria-labelledby="coach-title">
+  <div class="coach-head">
+    <span class="coach-icon" aria-hidden="true"></span>
+    <div>
+      <p class="eyebrow">Capability 5 of 5 · Agent feature</p>
+      <h2 id="coach-title">Path coach</h2>
+    </div>
+  </div>
+  <div class="coach-body">
+    {% if show_apply %}
+      <div class="proposal">
+        <p class="proposal-title">The agent proposes {{ rows.len() }} cheaper {% if rows.len() == 1 %}step{% else %}steps{% endif %}</p>
+        {{ totals|safe }}
+        <ul class="proposal-list">
+          {% for row in rows %}
+            <li class="proposal-item">
+              <p class="proposal-change"><strong>{{ row.name }}</strong> <span class="chip chip-{{ row.before|lower }}">{{ row.before }}</span> <span class="arrow" aria-hidden="true">→</span><span class="sr-only">to</span> <span class="chip chip-{{ row.after|lower }}">{{ row.after }}</span></p>
+              <p class="proposal-because">because you know {{ row.because }}</p>
+              <p class="src src-curated"><span class="src-tag">Curated:</span> {{ row.curated }}</p>
+              <p class="src src-agent"><span class="src-tag">Agent:</span> {{ row.reason }}</p>
+            </li>
+          {% endfor %}
+        </ul>
+        <form method="post" action="/path/agent/apply" class="apply-form">
+          <input type="hidden" name="revision_id" value="{{ revision_id }}">
+          <button type="submit">Apply</button>
+          <p class="hint">Curated is the transfer note from the skill graph. Agent is the model's reason for you. Apply saves a new path revision and shows what changed.</p>
+        </form>
+      </div>
+    {% else %}
+      <p class="coach-lede">The rules path is complete on its own. The coach asks an LLM which steps a skill you know can make cheaper.</p>
+      <ol class="coach-how">
+        <li>The model proposes, citing a curated transfer.</li>
+        <li>Rust checks every id and change, and keeps the rules path if the reply fails.</li>
+        <li>Nothing changes until you press Apply.</li>
+      </ol>
+    {% endif %}
+    {% if show_message %}
+      <div class="coach-note">
+        <p class="coach-note-title">Your path stays as it is</p>
+        <p class="notice" id="agent-message" role="status">{{ message }}</p>
+      </div>
+    {% endif %}
+    {% if show_form %}
+      <form method="post" action="/path/agent" class="coach-form">
+        <input type="hidden" name="revision_id" value="{{ revision_id }}">
+        <button type="submit"{% if show_apply %} class="secondary"{% endif %}
+                hx-post="/path/agent"
+                hx-target="#agent-panel"
+                hx-swap="outerHTML"
+                hx-indicator="#agent-wait"
+                hx-disabled-elt="this">Review my path with the agent</button>
+        <p id="agent-wait" class="coach-wait" role="status"><span class="spinner" aria-hidden="true"></span>Asking the agent… (up to {{ action_seconds }} s)</p>
+      </form>
+    {% endif %}
+  </div>
 </section>
