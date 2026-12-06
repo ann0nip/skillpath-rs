@@ -247,8 +247,8 @@ impl Config {
         let retries = match retries_raw {
             None => DEFAULT_RETRIES,
             Some(value) => match value.parse::<u32>() {
-                Ok(retries) => retries,
-                Err(_) => return Err(invalid(LLM_RETRIES, value, "a whole number from 0 up")),
+                Ok(retries) if retries <= 5 => retries,
+                _ => return Err(invalid(LLM_RETRIES, value, "a whole number from 0 to 5")),
             },
         };
 
@@ -475,6 +475,7 @@ mod tests {
             (SKILLPATH_BLOCK_MINUTES, "-5"),
             (LLM_RETRIES, "-1"),
             (LLM_RETRIES, "1.5"),
+            (LLM_RETRIES, "6"),
             (LLM_BREAKER_THRESHOLD, "0"),
             (LLM_BREAKER_COOLDOWN_S, "-3"),
             (LLM_CHAOS, "ollama"),
