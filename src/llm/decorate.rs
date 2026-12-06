@@ -188,15 +188,17 @@ impl BreakerState {
                     *phase = Phase::Closed { consecutive };
                 }
             }
-            // A 429 is not transport, and it must not clear the streak:
-            // 5xx, 429, 5xx is two failures. A half-open trial that is not a
-            // transport failure did reach the provider, so the breaker closes.
-            Err(_) => match *phase {
-                Phase::Closed { .. } => {}
-                Phase::HalfOpen | Phase::Open { .. } => {
+            // Only a 429 keeps a closed streak (5xx, 429, 5xx is two failures).
+            // Any other non-transport error, including 400, 404, an unparseable
+            // 200, and a rejected key, clears it. A half-open trial that is not
+            // a transport failure reached the provider, so the breaker closes.
+            Err(err) => {
+                let keep_closed_streak = matches!(err, LlmError::Unavailable { status: 429 })
+                    && matches!(*phase, Phase::Closed { .. });
+                if !keep_closed_streak {
                     *phase = Phase::Closed { consecutive: 0 };
                 }
-            },
+            }
         }
     }
 
@@ -484,6 +486,29 @@ mod tests {
         assert!(breaker.complete(req()).await.is_err());
         assert!(state.is_open());
         assert_eq!(script.calls(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_non_429_error_resets_the_transport_streak() {
+        for err in [
+            LlmError::BadStatus { status: 400 },
+            LlmError::BadStatus { status: 404 },
+            LlmError::BadStatus { status: 200 },
+            LlmError::KeyRejected,
+        ] {
+            let script = ScriptedLlm::steps(vec![
+                Err(LlmError::Unavailable { status: 500 }),
+                Err(err.clone()),
+                Err(LlmError::Unavailable { status: 500 }),
+            ]);
+            let state = Arc::new(BreakerState::new(2, Duration::from_secs(60)));
+            let breaker = Breaker::new(script.clone(), Arc::clone(&state));
+            assert!(breaker.complete(req()).await.is_err());
+            assert!(breaker.complete(req()).await.is_err());
+            assert!(breaker.complete(req()).await.is_err());
+            assert!(!state.is_open(), "{err:?}");
+            assert_eq!(script.calls(), 3, "{err:?}");
+        }
     }
 
     #[tokio::test]
