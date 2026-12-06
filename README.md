@@ -144,9 +144,8 @@ CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scrip
 
 The developer's home stack is TypeScript (D1 in `.worklog/README.md`).
 They do not write the Rust. A coding agent writes it.
-Claude Code, named in that file for design and code review, reviews pull requests against idiomatic Rust and the brief.
-From PR #15 on, each review is posted on its pull request.
-Earlier reviews are in the session logs (`agent-sessions/INDEX.md`).
+Claude Code, named in that file for setup, reviews and audits, reviews pull requests against idiomatic Rust and the brief.
+Reviews are posted on GitHub for PRs #2, #4–#7, #10 and #15 onward; earlier ones are in the session logs (`agent-sessions/INDEX.md`).
 
 Steps arrive as closed briefs.
 `docs/design/DESIGN_v2.md` records each batch as one pull request with a closed brief.
