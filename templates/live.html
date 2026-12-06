@@ -24,7 +24,7 @@
     {% endif %}
     <form method="post" action="/profile/skill" hx-post="/profile/skill" hx-target="#profile-live" hx-swap="outerHTML">
       <label>Skill
-        <input name="skill_id" list="skill-choices" required inputmode="numeric">
+        <input name="skill_id" list="skill-choices" required>
       </label>
       <datalist id="skill-choices">
         {% for option in options %}

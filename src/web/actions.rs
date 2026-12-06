@@ -27,7 +27,8 @@ pub struct ProfileForm {
 
 #[derive(Debug, serde::Deserialize)]
 pub struct SkillForm {
-    pub skill_id: u32,
+    /// Typed text from the picker. A name or an unknown id is rejected.
+    pub skill_id: String,
     pub level: String,
     pub years: Option<String>,
 }
@@ -76,10 +77,7 @@ pub fn create_profile(state: &AppState, form: ProfileForm) -> Result<(), AppErro
 }
 
 pub fn save_skill(state: &AppState, form: SkillForm) -> Result<(), AppError> {
-    let skill_id = state
-        .catalog
-        .skill_id(form.skill_id)
-        .ok_or(AppError::UnknownSkill)?;
+    let skill_id = picked_skill(state, &form.skill_id)?;
     let level = level(&form.level)?;
     let years = years(form.years)?;
     state.store.edit(|memory| {
@@ -127,13 +125,22 @@ pub fn save_availability(state: &AppState, form: AvailabilityForm) -> Result<App
     let block = state.config.block_minutes;
     let clock = state.clock.clone();
     state.store.edit(|memory| {
+        let schedule_changed = match memory.profile.as_ref() {
+            Some(profile) => {
+                profile.availability.minutes_per_day != availability.minutes_per_day
+                    || profile.availability.days_per_week != availability.days_per_week
+            }
+            None => return Err(AppError::Form("Save a profile first.")),
+        };
         {
             let Some(profile) = memory.profile.as_mut() else {
                 return Err(AppError::Form("Save a profile first."));
             };
             profile.availability = availability;
         }
-        if memory.log.is_none() {
+        // A target date does not change the schedule. Re-planning it would
+        // record an empty revision and stale every other open form.
+        if memory.log.is_none() || !schedule_changed {
             return Ok(Apply::Saved);
         }
         let profile = memory
@@ -308,6 +315,16 @@ pub fn cant_today(state: &AppState, form: RevisionForm) -> Result<Apply, AppErro
             .record(revision)?;
         Ok(Apply::Changed)
     })
+}
+
+fn picked_skill(state: &AppState, raw: &str) -> Result<crate::domain::SkillId, AppError> {
+    let Ok(id) = raw.trim().parse::<u32>() else {
+        return Err(AppError::Form("Pick a skill from the list."));
+    };
+    state
+        .catalog
+        .skill_id(id)
+        .ok_or(AppError::Form("Pick a skill from the list."))
 }
 
 fn latest(memory: &Memory) -> Option<crate::domain::PlanRevision> {

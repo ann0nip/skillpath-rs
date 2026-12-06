@@ -256,6 +256,36 @@ async fn a_bad_form_value_uses_the_app_422() {
 }
 
 #[tokio::test]
+async fn a_malformed_skill_form_uses_the_app_422() {
+    let dir = fresh_dir();
+    let app = test_app(&dir);
+    save_profile(&app).await;
+    let (status, body, _) = send(&app, post_partial("/profile/skill", "level=working")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("The form could not be read."));
+    assert!(body.contains("id=\"profile-live\""));
+    assert!(!body.contains("Failed to deserialize"));
+}
+
+#[tokio::test]
+async fn a_typed_skill_name_asks_for_a_list_pick() {
+    let dir = fresh_dir();
+    let app = test_app(&dir);
+    save_profile(&app).await;
+    let (status, body, _) = send(
+        &app,
+        post_partial("/profile/skill", "skill_id=TypeScript&level=working"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("Pick a skill from the list."));
+    assert!(!body.contains("The form could not be read."));
+    assert!(body.contains("id=\"profile-live\""));
+    let snap = Store::open(&dir).expect("reopen").snapshot().expect("snap");
+    assert!(snap.profile.expect("profile").skills.is_empty());
+}
+
+#[tokio::test]
 async fn an_unknown_skill_is_a_422_and_not_saved() {
     let dir = fresh_dir();
     let app = test_app(&dir);
@@ -266,7 +296,8 @@ async fn an_unknown_skill_is_a_422_and_not_saved() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(body.contains("Unknown skill."));
+    assert!(body.contains("Pick a skill from the list."));
+    assert!(!body.contains("The form could not be read."));
     assert!(body.contains("id=\"profile-live\""));
     let snap = Store::open(&dir).expect("reopen").snapshot().expect("snap");
     assert!(snap.profile.expect("profile").skills.is_empty());
@@ -290,6 +321,50 @@ async fn the_path_shows_the_scratch_and_saved_totals() {
     let body = read(&app, "/path").await;
     assert!(body.contains("From scratch: 810 min · Your path: 660 min · You save 150 min"));
     assert!(body.contains("Finishes 2026-12-21"));
+}
+
+#[tokio::test]
+async fn unchanged_availability_does_not_record_a_revision() {
+    let dir = fresh_dir();
+    let app = test_app(&dir);
+    typescript_profile(&app).await;
+    build(&app).await;
+    let home = read(&app, "/").await;
+    let id = revision_id(&home);
+    assert_eq!(revisions(&dir), 1);
+
+    for _ in 0..2 {
+        let (status, _, location) = send(
+            &app,
+            post(
+                "/profile/availability",
+                "minutes_per_day=60&days_per_week=5",
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(location.as_deref(), Some("/profile"));
+        assert_eq!(revisions(&dir), 1);
+        assert_eq!(revision_id(&read(&app, "/").await), id);
+    }
+
+    let (status, _, location) = send(
+        &app,
+        post(
+            "/profile/availability",
+            "minutes_per_day=60&days_per_week=5&target_date=2026-12-31",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/profile"));
+    assert_eq!(revisions(&dir), 1);
+    assert_eq!(revision_id(&read(&app, "/").await), id);
+    let snap = Store::open(&dir).expect("reopen").snapshot().expect("snap");
+    assert_eq!(
+        snap.profile.expect("profile").availability.target_date,
+        Some(NaiveDate::from_ymd_opt(2026, 12, 31).expect("date"))
+    );
 }
 
 #[tokio::test]
@@ -652,6 +727,9 @@ async fn a_read_only_store_returns_a_generic_500() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body, "Something went wrong.");
     assert!(!body.contains(&dir.display().to_string()));
+    let still = read(&app, "/").await;
+    assert_eq!(revision_id(&still), revision_id(&home));
+    assert!(still.contains(&format!("Remaining: {} min", before.remaining_minutes)));
     assert_eq!(saved_plan(&dir).remaining_minutes, before.remaining_minutes);
     assert_eq!(revisions(&dir), 1);
 }
