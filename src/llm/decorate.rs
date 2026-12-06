@@ -196,9 +196,13 @@ impl BreakerState {
     fn abandon(&self) {
         let mut phase = lock(&self.phase);
         if matches!(*phase, Phase::HalfOpen) {
-            *phase = Phase::Open {
-                until: self.open_deadline(),
-            };
+            // The trial was cancelled, not judged. A deadline already in the
+            // past lets the next call try again. Leaving HalfOpen would reject
+            // every later call.
+            let until = Instant::now()
+                .checked_sub(Duration::from_millis(1))
+                .unwrap_or_else(Instant::now);
+            *phase = Phase::Open { until };
         }
     }
 
@@ -290,8 +294,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
     use crate::config::ChaosMode;
-    use crate::llm::{LlmError, LlmRequest, LlmResponse, ScriptedLlm};
-    use std::sync::atomic::{AtomicU8, Ordering};
+    use crate::llm::{Llm, LlmError, LlmRequest, LlmResponse, ScriptedLlm};
+    use async_trait::async_trait;
+    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -408,6 +413,52 @@ mod tests {
             Err(LlmError::BreakerOpen)
         ));
         assert_eq!(script.calls(), 2);
+    }
+
+    #[derive(Clone)]
+    struct GateLlm {
+        calls: Arc<AtomicUsize>,
+        hang: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl Llm for GateLlm {
+        async fn complete(&self, _request: LlmRequest) -> Result<LlmResponse, LlmError> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                return Err(LlmError::Unreachable);
+            }
+            if self.hang.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            Ok(LlmResponse::new("trial"))
+        }
+    }
+
+    #[tokio::test]
+    async fn dropped_half_open_trial_can_be_tried_again() {
+        let gate = GateLlm {
+            calls: Arc::new(AtomicUsize::new(0)),
+            hang: Arc::new(AtomicBool::new(true)),
+        };
+        let state = Arc::new(BreakerState::new(1, Duration::from_secs(60)));
+        let breaker = Breaker::new(gate.clone(), Arc::clone(&state));
+        assert!(matches!(
+            breaker.complete(req()).await,
+            Err(LlmError::Unreachable)
+        ));
+        assert!(state.is_open());
+        state.cooldown_elapsed_for_test();
+
+        let dropped =
+            tokio::time::timeout(Duration::from_millis(50), breaker.complete(req())).await;
+        assert!(dropped.is_err());
+        assert_eq!(gate.calls.load(Ordering::SeqCst), 2);
+
+        gate.hang.store(false, Ordering::SeqCst);
+        let next = breaker.complete(req()).await.unwrap();
+        assert_eq!(next.content, "trial");
+        assert_eq!(gate.calls.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]
