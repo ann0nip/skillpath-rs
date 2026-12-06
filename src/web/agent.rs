@@ -308,13 +308,11 @@ fn adjustments_from(
     let mut problems = Vec::new();
     for wire in &reply.adjustments {
         let Some(skill_id) = catalog.skill_id(wire.skill_id) else {
-            problems.push(repair_issue(AdjustmentProblem::NotInCatalog(wire.skill_id)));
+            problems.push(AdjustmentProblem::NotInCatalog(wire.skill_id).into());
             continue;
         };
         let Some(because) = catalog.skill_id(wire.because_skill_id) else {
-            problems.push(repair_issue(AdjustmentProblem::NotInCatalog(
-                wire.because_skill_id,
-            )));
+            problems.push(AdjustmentProblem::NotInCatalog(wire.because_skill_id).into());
             continue;
         };
         adjustments.push(Adjustment {
@@ -325,7 +323,7 @@ fn adjustments_from(
         });
     }
     if let Err(more) = check_adjustments(plan, profile, catalog, &adjustments) {
-        problems.extend(more.into_iter().map(repair_issue));
+        problems.extend(more.into_iter().map(RepairIssue::from));
     }
     if problems.is_empty() {
         Ok(adjustments)
@@ -334,10 +332,12 @@ fn adjustments_from(
     }
 }
 
-fn repair_issue(problem: AdjustmentProblem) -> RepairIssue {
-    match problem {
-        AdjustmentProblem::NotInCatalog(id) => RepairIssue::UnknownSkill(id),
-        other => RepairIssue::Other(other.to_string()),
+impl From<AdjustmentProblem> for RepairIssue {
+    fn from(problem: AdjustmentProblem) -> Self {
+        match problem {
+            AdjustmentProblem::NotInCatalog(id) => Self::UnknownSkill(id),
+            other => Self::Other(other.to_string()),
+        }
     }
 }
 
@@ -362,6 +362,21 @@ fn clip(text: &str, max_chars: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::{AgentReply, WireAdjustment};
+    use crate::domain::AdjustmentProblem;
+    use crate::llm::RepairIssue;
+
+    #[test]
+    fn an_unknown_skill_reads_like_not_in_catalog() {
+        let id = 999_999;
+        assert_eq!(
+            RepairIssue::UnknownSkill(id).to_string(),
+            AdjustmentProblem::NotInCatalog(id).to_string()
+        );
+        assert_eq!(
+            RepairIssue::from(AdjustmentProblem::NotInCatalog(id)),
+            RepairIssue::UnknownSkill(id)
+        );
+    }
 
     #[test]
     fn the_wire_format_rejects_unknown_fields() {

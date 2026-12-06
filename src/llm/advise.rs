@@ -1,4 +1,4 @@
-use std::fmt;
+use std::fmt::{self, Write};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -376,12 +376,10 @@ fn repair_user(original_user: &str, previous: &str, problems: &[RepairIssue]) ->
         "{original_user}\n\nThe previous reply could not be used.\nPrevious reply:\n{previous}\n\nFix these and reply with one JSON object only:\n"
     );
     if problems.is_empty() {
-        text.push_str("- the reply failed validation\n");
+        let _ = writeln!(text, "- the reply failed validation");
     } else {
         for problem in problems {
-            text.push_str("- ");
-            text.push_str(&problem.to_string());
-            text.push('\n');
+            let _ = writeln!(text, "- {problem}");
         }
     }
     text

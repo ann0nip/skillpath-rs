@@ -104,6 +104,7 @@ mod tests {
     use learning_path_service::config::{
         ApiKey, ConfigError, DEFAULT_MODEL, LLM_API_KEY, LLM_MODEL, LLM_TIMEOUT_MS,
     };
+    use std::io::Write;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -196,61 +197,36 @@ mod tests {
     }
 
     fn capture(run: impl FnOnce()) -> String {
-        let buf = Arc::new(Mutex::new(String::new()));
-        tracing::subscriber::with_default(Log(Arc::clone(&buf)), run);
-        let text = match buf.lock() {
+        let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let shared = Arc::clone(&buf);
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .without_time()
+            .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
+            .with_writer(move || SharedWriter(Arc::clone(&shared)))
+            .finish();
+        tracing::subscriber::with_default(subscriber, run);
+        let bytes = match buf.lock() {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         };
-        text
+        String::from_utf8(bytes).unwrap_or_default()
     }
 
-    struct Log(Arc<Mutex<String>>);
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
 
-    impl tracing::Subscriber for Log {
-        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
-            true
-        }
-
-        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
-        }
-
-        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-
-        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-
-        fn event(&self, event: &tracing::Event<'_>) {
-            let mut visitor = Fields(String::new());
-            event.record(&mut visitor);
-            let mut buf = match self.0.lock() {
+    impl Write for SharedWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let mut guard = match self.0.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            buf.push_str(&visitor.0);
-            buf.push('\n');
+            guard.extend_from_slice(buf);
+            Ok(buf.len())
         }
 
-        fn enter(&self, _span: &tracing::span::Id) {}
-
-        fn exit(&self, _span: &tracing::span::Id) {}
-    }
-
-    struct Fields(String);
-
-    impl tracing::field::Visit for Fields {
-        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-            self.0.push_str(field.name());
-            self.0.push('=');
-            self.0.push_str(value);
-            self.0.push(' ');
-        }
-
-        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-            self.0.push_str(field.name());
-            self.0.push('=');
-            self.0.push_str(&format!("{value:?}"));
-            self.0.push(' ');
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 }
