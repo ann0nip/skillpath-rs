@@ -26,7 +26,7 @@ Copy `.env.example` to `.env` (gitignored). The app loads `.env` from the curren
 
 ## Environment variables
 
-Every setting is an environment variable, read once at startup in `src/config.rs`. An unset or blank variable uses its default, and a bad value stops startup with a message that names the variable. `main` merges `./.env` under variables already set in the process. `Config` is the only code that reads them.
+Every setting is read once at startup in `src/main.rs`: a process variable wins, then the same name from `./.env`. `Config` in `src/config.rs` parses that value. An unset or blank variable uses its default, and a bad value stops startup with a message that names the variable.
 
 The compiled defaults for `LLM_BASE_URL` and `LLM_MODEL` are `https://api.x.ai/v1` and `grok-4.20-0309-non-reasoning`. The recorded demo sets the OpenRouter values in [Provider options](#provider-options).
 

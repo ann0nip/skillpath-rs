@@ -173,11 +173,6 @@ impl ChaosMode {
 }
 
 impl Config {
-    /// Reads the process environment.
-    pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(|name| std::env::var(name).ok())
-    }
-
     /// Reads values through `lookup`, so tests never touch the process environment.
     /// An unset or blank value means the default. Every variable is looked up on every
     /// call, even when an earlier value is invalid: the README test relies on it.

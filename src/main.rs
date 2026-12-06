@@ -171,6 +171,18 @@ mod tests {
     }
 
     #[test]
+    fn the_first_dotenv_line_for_a_name_wins() {
+        let file = collect_dotenv(dotenvy::from_read_iter(
+            &b"LLM_API_KEY=\nLLM_API_KEY=later-key\nLLM_MODEL=first-model\nLLM_MODEL=second-model\n"[..],
+        ));
+        assert_eq!(file.get(LLM_API_KEY).map(String::as_str), Some(""));
+        assert_eq!(file.get(LLM_MODEL).map(String::as_str), Some("first-model"));
+        let config = Config::from_lookup(|name| overlay(None, file.get(name))).unwrap();
+        assert!(!config.llm.is_configured());
+        assert_eq!(config.llm.model, "first-model");
+    }
+
+    #[test]
     fn a_bad_value_in_dotenv_still_fails_configuration() {
         let file = collect_dotenv(dotenvy::from_read_iter(&b"LLM_TIMEOUT_MS=0\n"[..]));
         let err = Config::from_lookup(|name| overlay(None, file.get(name))).unwrap_err();
