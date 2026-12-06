@@ -1,18 +1,22 @@
 //! Profile and revision log as one JSON file.
 //!
-//! The file is written to a temp name in the store directory and renamed
-//! before the in-memory copy changes. The lock is `std::sync` and is not held
-//! across an `.await`.
+//! Edits run one at a time behind an async mutex. Each one writes the file to
+//! a temp name in the store directory on the blocking pool and renames it
+//! before the in-memory copy changes. The `std::sync` lock only guards the swap
+//! of a shared `Arc`, so it is never held during file I/O or across an
+//! `.await`.
 
 use super::error::AppError;
 use crate::domain::{
-    initial_revision, Catalog, Clock, Level, Origin, Profile, ProfileSkill, RevisionLog,
+    initial_revision, Catalog, Clock, Level, Origin, PlanRevision, Profile, ProfileSkill,
+    RevisionLog,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
+use tokio::sync::Mutex;
 
 const FILE_NAME: &str = "state.json";
 const TEMP_NAME: &str = "state.json.tmp";
@@ -21,18 +25,30 @@ fn stored_version() -> u32 {
     1
 }
 
-/// On-disk profile and revision log.
+/// On-disk profile and revision log, as it is read.
 ///
 /// `version` is 1. A later field needs `#[serde(default)]` so a file written
 /// here still loads. Unknown fields are ignored for the same reason.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct StoredState {
+    #[expect(
+        dead_code,
+        reason = "parsed so a malformed version still fails the load; nothing reads it yet"
+    )]
     #[serde(default = "stored_version")]
     version: u32,
     #[serde(default)]
     profile: Option<Profile>,
     #[serde(default)]
-    revisions: Vec<crate::domain::PlanRevision>,
+    revisions: Vec<PlanRevision>,
+}
+
+/// The same layout, borrowed from memory, so a save does not copy the state.
+#[derive(Serialize)]
+struct StoredStateRef<'a> {
+    version: u32,
+    profile: Option<&'a Profile>,
+    revisions: &'a [PlanRevision],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,17 +64,31 @@ impl Memory {
             log: None,
         }
     }
+
+    /// The revision log, in order. Empty before the first plan.
+    pub(super) fn revisions(&self) -> &[PlanRevision] {
+        self.log
+            .as_ref()
+            .map(RevisionLog::revisions)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn latest(&self) -> Option<&PlanRevision> {
+        self.log.as_ref()?.latest()
+    }
 }
 
-/// What a page or a test reads. The revision list is the log, in order.
+/// An owned copy of the saved state, for a test or a caller outside the web
+/// module. Pages borrow [`Store::current`] instead. The revision list is the
+/// log, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub profile: Option<Profile>,
-    pub revisions: Vec<crate::domain::PlanRevision>,
+    pub revisions: Vec<PlanRevision>,
 }
 
 impl Snapshot {
-    pub fn latest(&self) -> Option<&crate::domain::PlanRevision> {
+    pub fn latest(&self) -> Option<&PlanRevision> {
         self.revisions.last()
     }
 }
@@ -66,7 +96,10 @@ impl Snapshot {
 #[derive(Clone)]
 pub struct Store {
     dir: PathBuf,
-    inner: Arc<RwLock<Memory>>,
+    /// The saved state. Readers clone the `Arc`; a save swaps in a new one.
+    current: Arc<RwLock<Arc<Memory>>>,
+    /// Held for a whole edit, file write included, so edits run in order.
+    writer: Arc<Mutex<()>>,
 }
 
 impl Store {
@@ -78,16 +111,27 @@ impl Store {
         let memory = load(&dir)?;
         Ok(Self {
             dir,
-            inner: Arc::new(RwLock::new(memory)),
+            current: Arc::new(RwLock::new(Arc::new(memory))),
+            writer: Arc::new(Mutex::new(())),
         })
     }
 
+    /// Copies the saved state. The copy is made after the lock is released.
     pub fn snapshot(&self) -> Result<Snapshot, AppError> {
-        let guard = self.inner.read().map_err(|_| poisoned())?;
+        let memory = self.current()?;
         Ok(Snapshot {
-            profile: guard.profile.clone(),
-            revisions: revisions_of(&guard),
+            profile: memory.profile.clone(),
+            revisions: memory.revisions().to_vec(),
         })
+    }
+
+    /// The saved state, shared rather than copied. The read lock is held only
+    /// to clone the `Arc`.
+    pub(super) fn current(&self) -> Result<Arc<Memory>, AppError> {
+        self.current
+            .read()
+            .map(|guard| Arc::clone(&guard))
+            .map_err(|_| poisoned())
     }
 
     /// Replaces whatever is saved with the demo profile and its first plan.
@@ -110,40 +154,49 @@ impl Store {
         self.replace(memory)
     }
 
-    pub(super) fn edit<T>(
+    /// Runs `f` on a copy of the saved state and saves the copy when it
+    /// changed. `f` gets a copy because it may fail after changing part of
+    /// it; a failed edit or a failed write leaves the saved state as it was.
+    /// Edits queue on the writer, so each one starts from the last save.
+    pub(super) async fn edit<T>(
         &self,
         f: impl FnOnce(&mut Memory) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let mut guard = self.inner.write().map_err(|_| poisoned())?;
-        let mut next = guard.clone();
+        let _writing = self.writer.lock().await;
+        let current = self.current()?;
+        let mut next = Memory::clone(&current);
         let value = f(&mut next)?;
         if !goals_match(&next) {
             return Err(AppError::Store);
         }
-        if next != *guard {
-            write_atomic(&self.dir, &next)?;
-            *guard = next;
+        if next != *current {
+            let bytes = encode(&next)?;
+            let dir = self.dir.clone();
+            tokio::task::spawn_blocking(move || write_atomic(&dir, &bytes))
+                .await
+                .map_err(join_failure)??;
+            self.install(next)?;
         }
         Ok(value)
     }
 
+    /// Startup only: the demo seed runs before the router serves requests.
+    /// It refuses rather than wait when an edit holds the writer, because it
+    /// runs on a runtime thread.
     fn replace(&self, memory: Memory) -> Result<(), AppError> {
         if !goals_match(&memory) {
             return Err(AppError::Store);
         }
-        let mut guard = self.inner.write().map_err(|_| poisoned())?;
-        write_atomic(&self.dir, &memory)?;
-        *guard = memory;
+        let _writing = self.writer.try_lock().map_err(|_| busy())?;
+        write_atomic(&self.dir, &encode(&memory)?)?;
+        self.install(memory)
+    }
+
+    /// Swaps in the saved state. Only the `Arc` changes under the lock.
+    fn install(&self, memory: Memory) -> Result<(), AppError> {
+        *self.current.write().map_err(|_| poisoned())? = Arc::new(memory);
         Ok(())
     }
-}
-
-fn revisions_of(memory: &Memory) -> Vec<crate::domain::PlanRevision> {
-    memory
-        .log
-        .as_ref()
-        .map(|log| log.revisions().to_vec())
-        .unwrap_or_default()
 }
 
 fn goals_match(memory: &Memory) -> bool {
@@ -178,17 +231,22 @@ fn load(dir: &Path) -> Result<Memory, AppError> {
     Ok(memory)
 }
 
-fn write_atomic(dir: &Path, memory: &Memory) -> Result<(), AppError> {
-    let stored = StoredState {
+fn encode(memory: &Memory) -> Result<Vec<u8>, AppError> {
+    let stored = StoredStateRef {
         version: stored_version(),
-        profile: memory.profile.clone(),
-        revisions: revisions_of(memory),
+        profile: memory.profile.as_ref(),
+        revisions: memory.revisions(),
     };
     let mut bytes = serde_json::to_vec_pretty(&stored).map_err(json_failure)?;
     bytes.push(b'\n');
+    Ok(bytes)
+}
+
+/// Blocking: call it from startup or from `spawn_blocking`.
+fn write_atomic(dir: &Path, bytes: &[u8]) -> Result<(), AppError> {
     let temp = dir.join(TEMP_NAME);
     let dest = dir.join(FILE_NAME);
-    fs::write(&temp, &bytes).map_err(io_failure)?;
+    fs::write(&temp, bytes).map_err(io_failure)?;
     fs::rename(&temp, &dest).map_err(io_failure)?;
     Ok(())
 }
@@ -205,6 +263,19 @@ fn json_failure(err: serde_json::Error) -> AppError {
 
 fn revision_failure(err: crate::domain::PlanError) -> AppError {
     tracing::error!(kind = %err, "stored revisions could not be loaded");
+    AppError::Store
+}
+
+fn join_failure(err: tokio::task::JoinError) -> AppError {
+    tracing::error!(
+        panicked = err.is_panic(),
+        "stored state write did not finish"
+    );
+    AppError::Store
+}
+
+fn busy() -> AppError {
+    tracing::error!(kind = "busy", "stored state is being written");
     AppError::Store
 }
 
@@ -363,5 +434,42 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(dir.join(FILE_NAME)).expect("read"))
                 .expect("json");
         assert_eq!(raw["version"], 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_edits_all_land_and_match_the_file() {
+        let dir = fresh();
+        let store = Store::open(&dir).expect("open");
+        let catalog = Catalog::from_embedded().expect("catalog");
+        let clock = FixedClock::on(NaiveDate::from_ymd_opt(2026, 12, 7).expect("date"));
+        store
+            .seed_demo(&catalog, NonZeroU16::new(20).expect("block"), &clock)
+            .expect("seed");
+
+        let edits: Vec<_> = (0..16)
+            .map(|_| {
+                let store = store.clone();
+                tokio::spawn(async move {
+                    store
+                        .edit(|memory| {
+                            let profile = memory.profile.as_mut().ok_or(AppError::Store)?;
+                            profile.availability.minutes_per_day += 1;
+                            Ok(())
+                        })
+                        .await
+                })
+            })
+            .collect();
+        for edit in edits {
+            edit.await.expect("join").expect("edit");
+        }
+
+        let saved = Store::open(&dir).expect("reload").snapshot().expect("snap");
+        let minutes = saved
+            .profile
+            .as_ref()
+            .map(|profile| profile.availability.minutes_per_day);
+        assert_eq!(minutes, Some(60 + 16));
+        assert_eq!(store.snapshot().expect("snap"), saved);
     }
 }

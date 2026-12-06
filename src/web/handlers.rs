@@ -91,7 +91,7 @@ async fn create_profile(
         Ok(form) => form,
         Err(err) => return view::fail(&state, err),
     };
-    match actions::create_profile(&state, form) {
+    match actions::create_profile(&state, form).await {
         Ok(()) => Ok(redirect("/")),
         Err(err) => view::fail(&state, err),
     }
@@ -106,7 +106,7 @@ async fn save_skill(
         Ok(form) => form,
         Err(err) => return partial_or_page(&state, &headers, err),
     };
-    match actions::save_skill(&state, form) {
+    match actions::save_skill(&state, form).await {
         Ok(()) if wants_partial(&headers) => view::live(&state, None),
         Ok(()) => Ok(redirect("/profile")),
         Err(err) => partial_or_page(&state, &headers, err),
@@ -122,7 +122,7 @@ async fn remove_skill(
         Ok(form) => form,
         Err(err) => return partial_or_page(&state, &headers, err),
     };
-    match actions::remove_skill(&state, form) {
+    match actions::remove_skill(&state, form).await {
         Ok(()) if wants_partial(&headers) => view::live(&state, None),
         Ok(()) => Ok(redirect("/profile")),
         Err(err) => partial_or_page(&state, &headers, err),
@@ -137,7 +137,7 @@ async fn save_availability(
         Ok(form) => form,
         Err(err) => return view::fail(&state, err),
     };
-    match actions::save_availability(&state, form) {
+    match actions::save_availability(&state, form).await {
         Ok(Apply::Changed) => {
             state.store_proposal(None)?;
             Ok(redirect("/path"))
@@ -155,7 +155,7 @@ async fn change_goal(
         Ok(form) => form,
         Err(err) => return view::fail(&state, err),
     };
-    match actions::set_goal(&state, form) {
+    match actions::set_goal(&state, form).await {
         Ok(Apply::Changed) => {
             state.store_proposal(None)?;
             Ok(redirect("/path"))
@@ -167,7 +167,7 @@ async fn change_goal(
 }
 
 async fn build_plan(State(state): State<AppState>) -> Result<Response, AppError> {
-    match actions::build_plan(&state) {
+    match actions::build_plan(&state).await {
         Ok(Apply::Changed | Apply::Unchanged | Apply::Saved | Apply::Stale) => Ok(redirect("/")),
         Err(err) => view::fail(&state, err),
     }
@@ -181,7 +181,7 @@ async fn update_plan(
         Ok(form) => form,
         Err(err) => return view::fail(&state, err),
     };
-    match actions::update_path(&state, form) {
+    match actions::update_path(&state, form).await {
         Ok(Apply::Changed) => {
             state.store_proposal(None)?;
             Ok(redirect("/path"))
@@ -200,7 +200,7 @@ async fn mark_done(
         Ok(form) => form,
         Err(err) => return view::fail(&state, err),
     };
-    match actions::mark_done(&state, form) {
+    match actions::mark_done(&state, form).await {
         Ok(Apply::Changed) => {
             state.store_proposal(None)?;
             Ok(redirect("/"))
@@ -219,7 +219,7 @@ async fn cant_today(
         Ok(form) => form,
         Err(err) => return view::fail(&state, err),
     };
-    match actions::cant_today(&state, form) {
+    match actions::cant_today(&state, form).await {
         Ok(Apply::Changed) => {
             state.store_proposal(None)?;
             Ok(redirect("/"))
@@ -259,7 +259,7 @@ async fn apply_agent(
         Ok(form) => form,
         Err(err) => return view::fail(&state, err),
     };
-    match agent::apply_proposal(&state, form.revision_id) {
+    match agent::apply_proposal(&state, form.revision_id).await {
         Ok(AgentApply::Applied) => Ok(redirect("/path")),
         Ok(AgentApply::Stale) => view::path_with_coach(&state, Some(STALE_NOTICE)),
         Ok(AgentApply::Rejected) => view::path_with_coach(

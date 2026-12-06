@@ -78,17 +78,17 @@ impl ProposalValidator<AgentReply> for CoachCheck {
 }
 
 pub(super) async fn review(state: &AppState, revision_id: u64) -> Result<CoachOutcome, AppError> {
-    let snap = state.store.snapshot()?;
-    let Some(latest) = snap.latest().cloned() else {
+    let snap = state.store.current()?;
+    let Some(latest) = snap.latest() else {
         return Ok(stale());
     };
     if latest.id.0 != revision_id {
         return Ok(stale());
     }
-    let Some(profile) = snap.profile.clone() else {
+    let Some(profile) = snap.profile.as_ref() else {
         return Err(AppError::Form("Save a profile first."));
     };
-    let task = coach_task(&state.catalog, &profile, &latest.plan);
+    let task = coach_task(&state.catalog, profile, &latest.plan);
     let limits = TaskLimits {
         overall: state.config.llm.action_timeout,
         call_timeout: state.config.llm.timeout,
@@ -112,7 +112,7 @@ pub(super) async fn review(state: &AppState, revision_id: u64) -> Result<CoachOu
             message: Some(message),
         });
     }
-    match adjustments_from(&state.catalog, &profile, &latest.plan, &advice.value) {
+    match adjustments_from(&state.catalog, profile, &latest.plan, &advice.value) {
         Ok(adjustments) if adjustments.is_empty() => {
             state.store_proposal(None)?;
             Ok(CoachOutcome {
@@ -135,46 +135,52 @@ pub(super) async fn review(state: &AppState, revision_id: u64) -> Result<CoachOu
     }
 }
 
-pub(super) fn apply_proposal(state: &AppState, revision_id: u64) -> Result<AgentApply, AppError> {
+pub(super) async fn apply_proposal(
+    state: &AppState,
+    revision_id: u64,
+) -> Result<AgentApply, AppError> {
     let stored = state.stored_proposal()?;
     let catalog = Arc::clone(&state.catalog);
     let block = state.config.block_minutes;
     let clock = Arc::clone(&state.clock);
-    let outcome = state.store.edit(|memory| {
-        let Some(latest) = tip(memory) else {
-            return Ok(AgentApply::Stale);
-        };
-        if latest.id.0 != revision_id {
-            return Ok(AgentApply::Stale);
-        }
-        let Some(proposal) = stored.clone() else {
-            return Ok(AgentApply::Stale);
-        };
-        if proposal.revision_id != latest.id.0 || proposal.adjustments.is_empty() {
-            return Ok(AgentApply::Stale);
-        }
-        let profile = memory
-            .profile
-            .clone()
-            .ok_or(AppError::Form("Save a profile first."))?;
-        if check_adjustments(&latest.plan, &profile, &catalog, &proposal.adjustments).is_err() {
-            return Ok(AgentApply::Rejected);
-        }
-        let revision = apply_adjustments(
-            &latest,
-            &profile,
-            &proposal.adjustments,
-            &catalog,
-            block,
-            clock.as_ref(),
-        )?;
-        memory
-            .log
-            .as_mut()
-            .ok_or(AppError::Store)?
-            .record(revision)?;
-        Ok(AgentApply::Applied)
-    })?;
+    let outcome = state
+        .store
+        .edit(|memory| {
+            let Some(latest) = tip(memory) else {
+                return Ok(AgentApply::Stale);
+            };
+            if latest.id.0 != revision_id {
+                return Ok(AgentApply::Stale);
+            }
+            let Some(proposal) = stored.clone() else {
+                return Ok(AgentApply::Stale);
+            };
+            if proposal.revision_id != latest.id.0 || proposal.adjustments.is_empty() {
+                return Ok(AgentApply::Stale);
+            }
+            let profile = memory
+                .profile
+                .clone()
+                .ok_or(AppError::Form("Save a profile first."))?;
+            if check_adjustments(&latest.plan, &profile, &catalog, &proposal.adjustments).is_err() {
+                return Ok(AgentApply::Rejected);
+            }
+            let revision = apply_adjustments(
+                &latest,
+                &profile,
+                &proposal.adjustments,
+                &catalog,
+                block,
+                clock.as_ref(),
+            )?;
+            memory
+                .log
+                .as_mut()
+                .ok_or(AppError::Store)?
+                .record(revision)?;
+            Ok(AgentApply::Applied)
+        })
+        .await?;
     if !matches!(outcome, AgentApply::Stale) {
         state.store_proposal(None)?;
     }

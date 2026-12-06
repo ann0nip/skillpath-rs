@@ -222,7 +222,7 @@ struct AgentPanelTemplate {
 }
 
 pub fn home(state: &AppState, notice: Option<&str>) -> Result<Response, AppError> {
-    let snap = state.store.snapshot()?;
+    let snap = state.store.current()?;
     if snap.latest().is_some() {
         today_page(state, &snap, notice)
     } else {
@@ -231,12 +231,12 @@ pub fn home(state: &AppState, notice: Option<&str>) -> Result<Response, AppError
 }
 
 pub fn profile(state: &AppState, notice: Option<&str>) -> Result<Response, AppError> {
-    let snap = state.store.snapshot()?;
+    let snap = state.store.current()?;
     profile_page(state, &snap, "Profile", notice)
 }
 
 pub fn gap_page(state: &AppState) -> Result<Response, AppError> {
-    let snap = state.store.snapshot()?;
+    let snap = state.store.current()?;
     let chrome = chrome(state, "Gap", None);
     let (has_profile, goal_name, rows) = match snap.profile.as_ref() {
         Some(profile) => {
@@ -288,9 +288,9 @@ fn render_path(
     notice: Option<&str>,
     coach_message: Option<&str>,
 ) -> Result<Response, AppError> {
-    let snap = state.store.snapshot()?;
+    let snap = state.store.current()?;
     let chrome = chrome(state, "Path", notice);
-    let diff = diff_html(&snap.revisions, &state.catalog)?;
+    let diff = diff_html(snap.revisions(), &state.catalog)?;
     let agent_panel = panel_html(state, coach_message)?;
     let body = match snap.latest() {
         Some(latest) => {
@@ -351,7 +351,7 @@ fn render_path(
 }
 
 pub fn progress_page(state: &AppState) -> Result<Response, AppError> {
-    let snap = state.store.snapshot()?;
+    let snap = state.store.current()?;
     let chrome = chrome(state, "Progress", None);
     let body = match snap.latest() {
         Some(latest) => {
@@ -392,7 +392,7 @@ pub fn live(state: &AppState, error: Option<&str>) -> Result<Response, AppError>
 }
 
 pub fn start(state: &AppState) -> Result<Response, AppError> {
-    let snap = state.store.snapshot()?;
+    let snap = state.store.current()?;
     let Some(latest) = snap.latest() else {
         return Ok(Redirect::to("/").into_response());
     };
@@ -416,13 +416,13 @@ pub fn fail(state: &AppState, err: AppError) -> Result<Response, AppError> {
 
 fn today_page(
     state: &AppState,
-    snap: &super::store::Snapshot,
+    snap: &super::store::Memory,
     notice: Option<&str>,
 ) -> Result<Response, AppError> {
     let chrome = chrome(state, "Today", notice);
     let latest = snap.latest().ok_or(AppError::Form("Build a path first."))?;
     let days = study_days(snap);
-    let diff = diff_html(&snap.revisions, &state.catalog)?;
+    let diff = diff_html(snap.revisions(), &state.catalog)?;
     let next = next_block(&latest.plan);
     let actions = render(&ActionsTemplate {
         started: false,
@@ -482,7 +482,7 @@ fn today_page(
 
 fn profile_page(
     state: &AppState,
-    snap: &super::store::Snapshot,
+    snap: &super::store::Memory,
     title: &str,
     notice: Option<&str>,
 ) -> Result<Response, AppError> {
@@ -526,7 +526,7 @@ fn profile_page(
 }
 
 fn live_template(state: &AppState, error: Option<&str>) -> Result<LiveTemplate, AppError> {
-    let snap = state.store.snapshot()?;
+    let snap = state.store.current()?;
     let Some(profile) = snap.profile.as_ref() else {
         return Ok(LiveTemplate {
             show_error: true,
@@ -548,7 +548,7 @@ fn live_template(state: &AppState, error: Option<&str>) -> Result<LiveTemplate, 
     })
 }
 
-fn study_days(snap: &super::store::Snapshot) -> u8 {
+fn study_days(snap: &super::store::Memory) -> u8 {
     snap.profile
         .as_ref()
         .map(|profile| profile.availability.days_per_week)
@@ -900,7 +900,7 @@ fn demo_controls(state: &AppState) -> Option<DemoControls> {
 }
 
 fn panel_html(state: &AppState, message: Option<&str>) -> Result<String, AppError> {
-    let snap = state.store.snapshot()?;
+    let snap = state.store.current()?;
     let action_seconds = state.config.llm.action_timeout.as_secs();
     let Some(latest) = snap.latest() else {
         return render(&AgentPanelTemplate {
