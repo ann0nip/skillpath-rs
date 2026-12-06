@@ -217,6 +217,24 @@ async fn a_skill_edit_updates_the_gap_and_leaves_the_plan() {
 }
 
 #[tokio::test]
+async fn a_bad_form_value_uses_the_app_422() {
+    let dir = fresh_dir();
+    let app = test_app(&dir);
+    let (status, body, _) = send(
+        &app,
+        post(
+            "/profile/availability",
+            "minutes_per_day=no&days_per_week=5",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("The form could not be read."));
+    assert!(body.contains("<h1>That did not work</h1>"));
+    assert!(!body.contains("Failed to deserialize"));
+}
+
+#[tokio::test]
 async fn an_unknown_skill_is_a_422_and_not_saved() {
     let dir = fresh_dir();
     let app = test_app(&dir);

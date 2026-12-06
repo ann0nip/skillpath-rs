@@ -7,6 +7,7 @@ use super::banner::STALE_NOTICE;
 use super::error::AppError;
 use super::view;
 use super::AppState;
+use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
@@ -78,8 +79,12 @@ async fn start_block(State(state): State<AppState>) -> Result<Response, AppError
 
 async fn create_profile(
     State(state): State<AppState>,
-    Form(form): Form<ProfileForm>,
+    form: Result<Form<ProfileForm>, FormRejection>,
 ) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return view::fail(&state, err),
+    };
     match actions::create_profile(&state, form) {
         Ok(()) => Ok(redirect("/")),
         Err(err) => view::fail(&state, err),
@@ -89,8 +94,12 @@ async fn create_profile(
 async fn save_skill(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Form(form): Form<SkillForm>,
+    form: Result<Form<SkillForm>, FormRejection>,
 ) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return partial_or_page(&state, &headers, err),
+    };
     match actions::save_skill(&state, form) {
         Ok(()) if wants_partial(&headers) => view::live(&state, None),
         Ok(()) => Ok(redirect("/profile")),
@@ -101,8 +110,12 @@ async fn save_skill(
 async fn remove_skill(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Form(form): Form<RemoveForm>,
+    form: Result<Form<RemoveForm>, FormRejection>,
 ) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return partial_or_page(&state, &headers, err),
+    };
     match actions::remove_skill(&state, form) {
         Ok(()) if wants_partial(&headers) => view::live(&state, None),
         Ok(()) => Ok(redirect("/profile")),
@@ -112,8 +125,12 @@ async fn remove_skill(
 
 async fn save_availability(
     State(state): State<AppState>,
-    Form(form): Form<AvailabilityForm>,
+    form: Result<Form<AvailabilityForm>, FormRejection>,
 ) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return view::fail(&state, err),
+    };
     match actions::save_availability(&state, form) {
         Ok(Apply::Changed) => Ok(redirect("/path")),
         Ok(Apply::Saved | Apply::Unchanged | Apply::Stale) => Ok(redirect("/profile")),
@@ -123,8 +140,12 @@ async fn save_availability(
 
 async fn change_goal(
     State(state): State<AppState>,
-    Form(form): Form<GoalForm>,
+    form: Result<Form<GoalForm>, FormRejection>,
 ) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return view::fail(&state, err),
+    };
     match actions::set_goal(&state, form) {
         Ok(Apply::Changed) => Ok(redirect("/path")),
         Ok(Apply::Saved | Apply::Unchanged) => Ok(redirect("/profile")),
@@ -142,8 +163,12 @@ async fn build_plan(State(state): State<AppState>) -> Result<Response, AppError>
 
 async fn update_plan(
     State(state): State<AppState>,
-    Form(form): Form<RevisionForm>,
+    form: Result<Form<RevisionForm>, FormRejection>,
 ) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return view::fail(&state, err),
+    };
     match actions::update_path(&state, form) {
         Ok(Apply::Changed | Apply::Saved | Apply::Unchanged) => Ok(redirect("/path")),
         Ok(Apply::Stale) => view::path_page(&state, Some(STALE_NOTICE)),
@@ -153,8 +178,12 @@ async fn update_plan(
 
 async fn mark_done(
     State(state): State<AppState>,
-    Form(form): Form<RevisionForm>,
+    form: Result<Form<RevisionForm>, FormRejection>,
 ) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return view::fail(&state, err),
+    };
     match actions::mark_done(&state, form) {
         Ok(Apply::Changed | Apply::Saved | Apply::Unchanged) => Ok(redirect("/")),
         Ok(Apply::Stale) => view::home(&state, Some(STALE_NOTICE)),
@@ -164,8 +193,12 @@ async fn mark_done(
 
 async fn cant_today(
     State(state): State<AppState>,
-    Form(form): Form<RevisionForm>,
+    form: Result<Form<RevisionForm>, FormRejection>,
 ) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return view::fail(&state, err),
+    };
     match actions::cant_today(&state, form) {
         Ok(Apply::Changed | Apply::Saved | Apply::Unchanged) => Ok(redirect("/")),
         Ok(Apply::Stale) => view::home(&state, Some(STALE_NOTICE)),
@@ -183,6 +216,16 @@ fn partial_or_page(
         return view::live(state, Some(&message));
     }
     view::fail(state, err)
+}
+
+fn read_form<T>(form: Result<Form<T>, FormRejection>) -> Result<T, AppError> {
+    match form {
+        Ok(Form(value)) => Ok(value),
+        Err(_) => {
+            tracing::error!(kind = "form", "the form could not be read");
+            Err(AppError::Form("The form could not be read."))
+        }
+    }
 }
 
 fn wants_partial(headers: &HeaderMap) -> bool {
