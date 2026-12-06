@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Export one agent session to agent-sessions/YYYY-MM-DD_batch-<n>_<tool>.jsonl
-# and replace home paths, emails, ids, and token-shaped strings with placeholders.
+# and replace home and temp paths, project folder names, emails, ids, and
+# token-shaped strings with placeholders.
 # The date is the session start in UTC, or --date. Prefer --input.
 # The Claude folder lookup is only a fallback.
 set -euo pipefail
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=lib/local-folder.sh
+. "${script_dir}/lib/local-folder.sh"
 
 usage() {
   echo "usage: scripts/export-session.sh --tool <claude|cursor> --batch <setup|n|na> [--input <file>] [--out-dir <dir>] [--date <YYYY-MM-DD>] [--allow-no-gitleaks]" >&2
@@ -110,6 +114,8 @@ trap 'rm -f "$out"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 account_name=$(id -un)
 account_dash=${account_name//_/-}
 host_name=$(hostname -s 2>/dev/null || hostname)
+# The folder that holds the repo, as a regex. The scan uses the same rule.
+local_folder_re=$(local_folder_pattern "$(pwd -P)" "$(resolved_home)")
 extra_ids_file=""
 if [[ -f var/redact-extra.txt ]]; then
   extra_ids_file="var/redact-extra.txt"
@@ -132,6 +138,7 @@ REPO_ROOT="$(pwd -P)" \
 ACCOUNT_NAME="$account_name" \
 ACCOUNT_DASH="$account_dash" \
 HOST_NAME="$host_name" \
+LOCAL_FOLDER_RE="$local_folder_re" \
 EXTRA_IDS_FILE="$extra_ids_file" \
 EXTRA_USERS_FILE="$extra_users_file" \
 REPORT_DATE="$report_date" \
@@ -149,6 +156,7 @@ repo = os.environ.get("REPO_ROOT", "")
 account = os.environ.get("ACCOUNT_NAME", "")
 account_dash = os.environ.get("ACCOUNT_DASH", "")
 host = os.environ.get("HOST_NAME", "")
+local_folder = os.environ.get("LOCAL_FOLDER_RE", "")
 extra_path = os.environ.get("EXTRA_IDS_FILE", "")
 
 extra_ids = []
@@ -182,9 +190,33 @@ uuid_re = re.compile(
 )
 node_re = re.compile(r"MDQ6[A-Za-z0-9+/]{8,}={0,2}|U_kg[A-Za-z0-9_\-]{8,}")
 enc_re = re.compile(r"%2[Ff](?:Users|home)%2[Ff][A-Za-z0-9][^\s]*")
-path_re = re.compile(r"/(?:Users|home)/[A-Za-z0-9][^\s]*")
-# One dashed segment, or the account name after it has already become <user>.
-folder_re = re.compile(r"-(?:Users|home)-(?:[A-Za-z0-9._]+|<user>)-")
+# A name may start with an underscore, or with a dot such as .localized.
+path_re = re.compile(r"/(?:Users|home)/\.?[A-Za-z0-9_][^\s]*")
+# macOS temp folders, including the Claude Code scratchpad under
+# tmp/claude-<uid>. Built from pieces so this file holds no literal temp path.
+temp_re = re.compile(
+    r"(?:/" + "private" + r"/(?:tmp|var)/|/" + "var" + r"/folders/|/" + "tmp" + r"/claude-)[^\s]*"
+)
+# A Claude Code session id, as in a claude.ai/code link.
+session_word = "session"
+claude_session_re = re.compile(session_word + r"_[A-Za-z0-9]{16,}")
+# A Claude project folder name: the repo path with every character that is
+# not a letter or digit written as "-". The whole name goes, so the folders
+# between the home folder and the repo do not show. The account segment may
+# already be <user>. A "-<path>-" left by an older export, with the rest of
+# the name after it, goes too.
+folder_re = re.compile(
+    r"-(?:Users|home)-(?:[A-Za-z0-9._]+|<user>)(?:-[A-Za-z0-9._-]*)?"
+    r"|-<path>-[A-Za-z0-9._-]*"
+)
+# The folder that holds the repo, from lib/local-folder.sh. Off when empty.
+# The rest of a dashed name after it goes too, as in a cut Claude project
+# folder name, so no "-<path>-" remnant is left for the scan to fail.
+local_folder_re = None
+if local_folder:
+    local_folder_re = re.compile(
+        r"(?<![A-Za-z0-9])(?:" + local_folder + r")(?![A-Za-z0-9])(?:-[A-Za-z0-9._-]*)?"
+    )
 # No trailing slash, so both /path and ?id= are agent links.
 agents_marker = "cursor.com/" + "agents"
 bcid_marker = "bc" + "Id="
@@ -305,19 +337,21 @@ def redact_text(text):
     text = bc_re.sub("<id>", text)
     text = uuid_re.sub("<id>", text)
     text = node_re.sub("<id>", text)
+    text = claude_session_re.sub(session_word + "_<id>", text)
     for literal in extra_ids:
         text = text.replace(literal, "<id>")
     if repo and repo not in ("/", ""):
         text = text.replace(repo + "/", "./")
         if text == repo:
             text = "."
+    text = temp_re.sub("<path>", text)
     text = enc_re.sub("<path>", text)
     text = path_re.sub("<path>", text)
     if home and home not in ("/", "") and home != repo:
         text = re.sub(re.escape(home) + r"(?:/[^\s]*)?", "<path>", text)
-    # Account names first, so a dashed name is still whole when the folder
-    # rule runs. The folder rule otherwise stops at the first dash and leaves
-    # the rest of the name.
+    # Account names first, so a dashed name is replaced whole wherever it
+    # appears. The folder rule then takes a whole Claude project folder name,
+    # with its account part already <user>.
     needles = []
     for needle in (account, account_dash, host):
         if needle and needle not in needles:
@@ -328,7 +362,9 @@ def redact_text(text):
     needles.sort(key=len, reverse=True)
     for needle in needles:
         text = replace_user(text, needle)
-    text = folder_re.sub("-<path>-", text)
+    text = folder_re.sub("<path>", text)
+    if local_folder_re is not None:
+        text = local_folder_re.sub("<path>", text)
     return text
 
 

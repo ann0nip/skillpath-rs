@@ -19,6 +19,6 @@ An export fails when the output is over 12 MB (12000000 bytes, or `SKILLPATH_EXP
 
 With `--tool claude` and no `--input`, the script reads the newest `*.jsonl` in the Claude Code project folder for this repo. The folder name replaces every character that is not a letter or digit with `-`.
 
-The script replaces home paths (`/Users/<name>`, `/home/<name>`), email addresses, ids, and tokens with `<path>`, `<email>`, `<id>`, and `<secret>`. See [REDACTION.md](REDACTION.md).
+The script replaces home and macOS temp paths (`/Users/<name>`, `/home/<name>`, the Claude Code scratchpad), Claude project folder names, email addresses, ids, and tokens with `<path>`, `<email>`, `<id>`, and `<secret>`. See [REDACTION.md](REDACTION.md).
 
 Review by eye before committing.

@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Scan tracked files for home paths, emails, Cursor session ids, account ids,
-# account values, SSH public keys, signatures and fingerprints, and
-# token-shaped strings.
+# Scan tracked files for home paths, macOS temp paths, Claude project folder
+# names, the name of the folder that holds the repo, emails, Cursor and Claude
+# session ids, account ids, account values, SSH public keys, signatures and
+# fingerprints, and token-shaped strings.
 # Prints file:line for each hit and never prints the match itself.
 # Cargo.lock is skipped. The only allow-listed content file is the synthetic
 # session fixture. Docs use /Users/<name> and example.com / example.org.
 # Bash 3.2: hits are a plain list, not an associative array.
 set -euo pipefail
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=lib/local-folder.sh
+. "${script_dir}/lib/local-folder.sh"
 
 # Built from pieces so this file does not contain a literal hit.
 users_prefix='/Users/'
@@ -30,8 +34,32 @@ login_word='login'
 id_word='id'
 account_word='account'
 sig_word='SIGNATURE'
+private_word='private'
+var_word='var'
+tmp_word='tmp'
+folders_word='folders'
+claude_word='claude'
+session_word='session'
 
-home_pattern="${users_prefix}[A-Za-z0-9]|${home_prefix}[A-Za-z0-9]"
+# A name after /Users/ or /home/: a letter, digit or underscore, after an
+# optional dot. /Users/<name> and /Users/... in docs are not hits.
+home_pattern="${users_prefix}\\.?[A-Za-z0-9_]|${home_prefix}\\.?[A-Za-z0-9_]"
+# macOS temp folders, including the Claude Code scratchpad under tmp/claude-<uid>.
+temp_pattern="/${private_word}/(${tmp_word}|${var_word})/|/${var_word}/${folders_word}/|/${tmp_word}/${claude_word}-"
+# A Claude Code session id, as in a claude.ai/code link.
+claude_session_pattern="${session_word}_[A-Za-z0-9]{16,}"
+# A Claude project folder name is the repo path with every character that is
+# not a letter or digit written as "-". The export replaces the whole name. A
+# dashed home prefix, or the placeholder an older export left with the rest of
+# the name after it, is a hit.
+project_folder_pattern="-(Users|home)-[A-Za-z0-9_]|-<path>-[A-Za-z0-9]"
+# The folder that holds the repo, in any spelling of its separators. Empty when
+# lib/local-folder.sh finds no safe name, as in CI.
+local_folder_name=$(local_folder_pattern "$(pwd -P)" "$(resolved_home)")
+local_folder_hit=""
+if [[ -n "$local_folder_name" ]]; then
+  local_folder_hit="(^|[^A-Za-z0-9])(${local_folder_name})(\$|[^A-Za-z0-9])"
+fi
 # URL-encoded /Users/ and /home/ prefixes. The character class keeps this file free of a literal.
 enc_pattern="%2[Ff](Users|home)%2[Ff][A-Za-z0-9]"
 session_pattern="${bc_prefix}[0-9a-fA-F]{8}-"
@@ -167,7 +195,13 @@ scan_file() {
   [[ -f "$file" ]] || return 0
   scan_pattern "$file" "$home_pattern"
   scan_pattern "$file" "$enc_pattern"
+  scan_pattern "$file" "$temp_pattern"
+  scan_pattern "$file" "$project_folder_pattern"
+  if [[ -n "$local_folder_hit" ]]; then
+    scan_pattern "$file" "$local_folder_hit"
+  fi
   scan_pattern "$file" "$session_pattern"
+  scan_pattern "$file" "$claude_session_pattern"
   scan_pattern "$file" "$uuid_pattern"
   scan_pattern "$file" "$token_pattern"
   scan_pattern "$file" "$link_pattern"

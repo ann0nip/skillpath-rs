@@ -30,10 +30,13 @@ cut_report=$(mktemp)
 case_input=$(mktemp)
 keyed_shapes=$(mktemp)
 keyed_shapes_dir=$(mktemp -d)
+places=$(mktemp)
+places_dir=$(mktemp -d)
+local_home=$(mktemp -d)
 # bash 3.2 exits 0 when an unbound variable stops a script that has an EXIT
 # trap, and $? in the trap reads 0 too. Tests that stop early would then pass,
 # so the trap exits 1 unless the last line set finished=1.
-trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
+trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes" "$places"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir" "$places_dir" "$local_home"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 
 # The export is built in var/ and moved out only after every check passes. A
 # failed export must leave no temp file there either.
@@ -278,6 +281,9 @@ banned = [
     (bcid_key, "agent link parameter"),
     (dashed_name, "dashed account name"),
     ("-<path>-" + dashed_tail + "-", "dashed account tail"),
+    ("-<path>-", "dashed folder remnant"),
+    ("-Library", "project folder tail"),
+    ("Documents-notes", "project folder tail"),
     (avatar_hit, "avatar account id"),
     (login_num, "login account id"),
     (agent_qmark, "agent query link"),
@@ -286,7 +292,7 @@ for item, label in banned:
     if item and item in text:
         print("session export test: {0} was not replaced".format(label), file=sys.stderr)
         sys.exit(1)
-for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "-<path>-", "-<path>-Documents-", "./src/main.rs", "/u/<id>"):
+for placeholder in ("<path>", "<email>", "<id>", "<secret>", "<user>", "<link>", "folder <path> and <path>", "project <path>", "./src/main.rs", "/u/<id>"):
     if placeholder not in text:
         print("session export test: missing {0}".format(placeholder), file=sys.stderr)
         sys.exit(1)
@@ -584,6 +590,165 @@ if failed:
     sys.exit(1)
 print("session export test: account and SSH redaction ok")
 PY
+
+# macOS temp paths, a Claude Code session id, Claude project folder names and
+# home names that start with an underscore or a dot become placeholders. The
+# values are joined at run time, so this file holds none of them whole.
+private_dir='/private'
+tmp_dir='/tmp'
+var_dir='/var'
+temp_scratch="${private_dir}${tmp_dir}/claude-501/s/123/scratchpad/out.txt"
+temp_folders="${var_dir}/folders/8g/abc/T/tmp.x"
+temp_private_var="${private_dir}${var_dir}/folders/8g/abc/T/tmp.y"
+temp_claude="${tmp_dir}/claude-501/notes"
+session_head='session'
+claude_session="${session_head}_017ABCdefGHIjklMNOpqrs"
+dashed_path='-<path>-'
+project_folder="${folder_users}${fake}-Documents-team-demo"
+python3 - "$places" "$temp_scratch" "$temp_folders" "$temp_private_var" "$temp_claude" \
+  "$claude_session" "$session_head" "$project_folder" "$dashed_path" "$users_prefix" "$home_prefix" "$fake" <<'PY'
+import json
+import sys
+
+(path, scratch, folders, private_var, claude_tmp, session, session_head,
+ project, dashed, users, home, fake) = sys.argv[1:]
+rows = [
+    {"case": "temp_scratch", "content": "wrote " + scratch + " done"},
+    {"case": "temp_folders", "content": "wrote=" + folders},
+    {"case": "temp_private_var", "content": "at " + private_var},
+    {"case": "temp_claude", "content": "see " + claude_tmp + " now"},
+    {"case": "session", "content": "https://claude.ai/code/" + session},
+    {"case": "session_short", "content": session_head + "_id and " + session_head + "_abc"},
+    {"case": "project", "content": "cd ~/.claude/projects/" + project + " && ls"},
+    {"case": "project_old", "content": "old " + dashed + "Documents-team-demo/a.jsonl"},
+    {"case": "home_underscore", "content": "open " + users + "_" + fake + "/x"},
+    {"case": "home_dot", "content": "open " + home + "." + fake + "/y"},
+    {"case": "home_placeholder", "content": users + "<name> and " + users + "..."},
+]
+with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    for row in rows:
+        handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+PY
+places_cmd=("$BASH" scripts/export-session.sh --tool claude --batch 5 --date 2026-12-06 --input "$places" --out-dir "$places_dir")
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  places_cmd+=(--allow-no-gitleaks)
+fi
+if ! places_log=$("${places_cmd[@]}" 2>&1); then
+  echo "session export test: the temp path and project folder cases did not export" >&2
+  printf '%s\n' "$places_log" >&2
+  exit 1
+fi
+python3 - "$places_dir/2026-12-06_batch-5_claude.jsonl" "$session_head" "$users_prefix" <<'PY'
+import json
+import sys
+
+path, session_head, users = sys.argv[1:]
+with open(path, encoding="utf-8") as handle:
+    rows = {}
+    for line in handle:
+        row = json.loads(line)
+        rows[row.pop("case")] = row["content"]
+expected = {
+    "temp_scratch": "wrote <path> done",
+    "temp_folders": "wrote=<path>",
+    "temp_private_var": "at <path>",
+    "temp_claude": "see <path> now",
+    "session": "https://claude.ai/code/" + session_head + "_<id>",
+    "session_short": session_head + "_id and " + session_head + "_abc",
+    "project": "cd ~/.claude/projects/<path> && ls",
+    "project_old": "old <path>/a.jsonl",
+    "home_underscore": "open <path>",
+    "home_dot": "open <path>",
+    "home_placeholder": users + "<name> and " + users + "...",
+}
+failed = False
+for case, want in expected.items():
+    got = rows.get(case)
+    if got != want:
+        print("session export test: {0} came out as {1!r}".format(case, got), file=sys.stderr)
+        failed = True
+if failed:
+    sys.exit(1)
+print("session export test: temp path, session id and project folder redaction ok")
+PY
+
+# The name of the folder that holds the repo. local_folder_pattern turns it
+# into a regex, or prints nothing when the name is not safe to match.
+. scripts/lib/local-folder.sh
+expect_folder_pattern() {
+  local want="$1"
+  local got
+  got=$(local_folder_pattern "$2" "$3")
+  if [[ "$got" != "$want" ]]; then
+    echo "session export test: local_folder_pattern $2 $3 gave '${got}', not '${want}'" >&2
+    exit 1
+  fi
+}
+expect_folder_pattern 'side[-_.]quest' /h/side_quest/repo /h
+expect_folder_pattern 'My[-_.]Team[-_.]v2' '/h/My Team.v2/repo' /h
+expect_folder_pattern '' /h/repo /h
+expect_folder_pattern '' /x/side_quest/repo /h
+expect_folder_pattern '' /h/repo/repo /h
+expect_folder_pattern '' /h/Documents/repo /h
+expect_folder_pattern '' /h/ab_c/repo /h
+expect_folder_pattern '' /h/side_quest/repo /
+
+# The same rule end to end. A copy of the scripts runs in a repo at
+# <home>/side_quest/demo-repo, so the result does not depend on where this
+# checkout lives. The export drops side_quest in any spelling, with the rest
+# of a dashed name after it, and keeps side-quests, a longer word. The scan
+# fails the name and passes the word.
+local_home=$(cd "$local_home" && pwd -P)
+local_repo="${local_home}/side_quest/demo-repo"
+mkdir -p "${local_repo}/scripts/lib" "${local_home}/out"
+cp scripts/check-redaction.sh scripts/export-session.sh "${local_repo}/scripts/"
+cp scripts/lib/local-folder.sh "${local_repo}/scripts/lib/"
+cp .gitleaks.toml "${local_repo}/"
+git -C "$local_repo" init -q
+printf '%s\n' \
+  '{"case":"own","content":"cd ~/side_quest/demo-repo"}' \
+  '{"case":"dashed","content":"ls Documents-side-quest-demo"}' \
+  '{"case":"longer","content":"org side-quests"}' > "${local_repo}/in.jsonl"
+local_cmd=("$BASH" scripts/export-session.sh --tool claude --batch 6 --date 2026-12-06 --input in.jsonl --out-dir "${local_home}/out")
+if [[ " ${export_args[*]} " == *" --allow-no-gitleaks "* ]]; then
+  local_cmd+=(--allow-no-gitleaks)
+fi
+if ! local_log=$(cd "$local_repo" && HOME="$local_home" "${local_cmd[@]}" 2>&1); then
+  echo "session export test: the local folder cases did not export" >&2
+  printf '%s\n' "$local_log" >&2
+  exit 1
+fi
+python3 - "${local_home}/out/2026-12-06_batch-6_claude.jsonl" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    rows = {}
+    for line in handle:
+        row = json.loads(line)
+        rows[row.pop("case")] = row["content"]
+expected = {
+    "own": "cd ~/<path>/demo-repo",
+    "dashed": "ls Documents-<path>",
+    "longer": "org side-quests",
+}
+if rows != expected:
+    print("session export test: the local folder cases came out as {0!r}".format(rows), file=sys.stderr)
+    sys.exit(1)
+PY
+local_scan() {
+  local status=0
+  printf '%s\n' "$1" > "${local_repo}/note.txt"
+  (cd "$local_repo" && HOME="$local_home" "$BASH" scripts/check-redaction.sh note.txt) >/dev/null 2>&1 || status=$?
+  if [[ "$status" -ne "$2" ]]; then
+    echo "session export test: the scan of '$1' in the side_quest repo exited ${status}, not $2" >&2
+    exit 1
+  fi
+}
+local_scan 'see side-quest notes' 1
+local_scan 'see side_quest notes' 1
+local_scan 'see side-quests notes' 0
+echo "session export test: local folder name ok"
 
 # An account object or array inside JSON text is not rewritten by the export.
 # The scan must fail it, so the export exits non-zero and writes nothing.
@@ -934,4 +1099,17 @@ expect_redaction_hit "the escaped show-signature line" "{${content_key}:${dq}Goo
 expect_redaction_clean "the lowercase sha256 digest" "sha256:${sum_hex}"
 expect_redaction_clean "the plain hex checksum" "${sum_hex}"
 echo "session export test: account and SSH scan ok"
+
+# The scan fails what the export replaces above, and passes the placeholders.
+expect_redaction_hit "a Claude scratchpad path" "wrote ${temp_scratch}"
+expect_redaction_hit "a var/folders temp path" "wrote=${temp_folders}"
+expect_redaction_hit "a private var temp path" "at ${temp_private_var}"
+expect_redaction_hit "a Claude tmp path" "see ${temp_claude}"
+expect_redaction_hit "a Claude session link" "https://claude.ai/code/${claude_session}"
+expect_redaction_hit "a dashed project folder" "cd ~/.claude/projects/${project_folder}"
+expect_redaction_hit "an older export's project folder tail" "old ${dashed_path}Documents-team-demo"
+expect_redaction_hit "a home name after an underscore" "${users_prefix}_${fake}/x"
+expect_redaction_hit "a home name after a dot" "${home_prefix}.${fake}/y"
+expect_redaction_clean "the placeholders" "${session_head}_id ${session_head}_<id> ${users_prefix}<name> ${users_prefix}... ~/.claude/projects/<path> and -<path> alone"
+echo "session export test: temp path, session id and project folder scan ok"
 finished=1
