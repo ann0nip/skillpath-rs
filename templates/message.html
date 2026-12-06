@@ -1,6 +1,12 @@
 {% extends "layout.html" %}
+{% block page %}message{% endblock %}
 {% block content %}
-<h1>That did not work</h1>
-<p class="error" role="alert">{{ message }}</p>
-<p><a href="/">Back home</a></p>
+<div class="page-head">
+  <h1>That did not work</h1>
+  <p class="lede">Nothing was saved.</p>
+</div>
+<div class="card message-card">
+  <p class="error" role="alert">{{ message }}</p>
+  <p><a class="btn secondary" href="/">Back home</a></p>
+</div>
 {% endblock %}

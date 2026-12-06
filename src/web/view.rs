@@ -199,6 +199,8 @@ struct GapTemplate {
 struct ProgressTemplate {
     chrome: Chrome,
     has_plan: bool,
+    show_diff: bool,
+    diff: String,
     remaining: u32,
     eta: String,
     done: Vec<String>,
@@ -357,12 +359,15 @@ fn render_path(
 pub fn progress_page(state: &AppState) -> Result<Response, AppError> {
     let snap = state.store.current()?;
     let chrome = chrome(state, "Progress", None);
+    let diff = diff_html(snap.revisions(), &state.catalog)?;
     let body = match snap.latest() {
         Some(latest) => {
             let (done, next, later) = progress_lists(&state.catalog, latest);
             render(&ProgressTemplate {
                 chrome,
                 has_plan: true,
+                show_diff: diff.is_some(),
+                diff: diff.unwrap_or_default(),
                 remaining: latest.plan.remaining_minutes,
                 eta: latest.plan.eta.to_string(),
                 done,
@@ -374,6 +379,8 @@ pub fn progress_page(state: &AppState) -> Result<Response, AppError> {
         None => render(&ProgressTemplate {
             chrome,
             has_plan: false,
+            show_diff: false,
+            diff: String::new(),
             remaining: 0,
             eta: String::new(),
             done: Vec::new(),

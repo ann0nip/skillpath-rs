@@ -1,22 +1,35 @@
 {% extends "layout.html" %}
+{% block page %}today{% endblock %}
 {% block content %}
-<h1>Today</h1>
+<div class="page-head">
+  <p class="eyebrow">Capability 4 of 5 · Progress check</p>
+  <h1>Today</h1>
+  <p class="lede">One study block at a time. Mark it done and the next one comes up.</p>
+  <nav class="subtabs" aria-label="Progress views">
+    <a href="/" aria-current="page">Today</a>
+    <a href="/progress">Progress overview</a>
+  </nav>
+</div>
 {% if not_study_day %}
-  <p>Not a study day</p>
+  <p class="notice rest-day" role="status">Not a study day</p>
 {% endif %}
 {% if show_diff %}{{ diff|safe }}{% endif %}
-{% if has_next %}
-  <article class="today-card" data-next-skill="{{ next_id }}" data-next-part="{{ next_part }}" data-remaining="{{ remaining }}">
-    <p class="kicker">Next block</p>
-    <h2>{{ next_name }}</h2>
-    <p>{{ next_action }} · {{ next_block }} · {{ next_minutes }} min</p>
-    <p>{{ next_reason }}</p>
-    {{ actions|safe }}
-  </article>
-{% else %}
-  <p>Nothing left on this path.</p>
-{% endif %}
-<p class="remaining">Remaining: {{ remaining }} min</p>
-<p>Finishes {{ eta }}</p>
-<p><a href="/progress">Progress overview</a></p>
+<div class="today-layout">
+  {% if has_next %}
+    <article class="today-card" data-next-skill="{{ next_id }}" data-next-part="{{ next_part }}" data-remaining="{{ remaining }}" aria-labelledby="next-title">
+      <p class="kicker">Next block</p>
+      <h2 id="next-title">{{ next_name }}</h2>
+      <p class="today-meta"><span class="chip chip-{{ next_action|lower }}">{{ next_action }}</span> {{ next_block }} · {{ next_minutes }} min</p>
+      <p class="today-reason">{{ next_reason }}</p>
+      {{ actions|safe }}
+    </article>
+  {% else %}
+    <p class="done-state">Nothing left on this path.</p>
+  {% endif %}
+  <aside class="card side-stats" aria-label="Time left">
+    <p class="remaining">Remaining: {{ remaining }} min</p>
+    <p>Finishes {{ eta }}</p>
+    <p><a href="/progress">Progress overview</a> · <a href="/path">Full path</a></p>
+  </aside>
+</div>
 {% endblock %}
