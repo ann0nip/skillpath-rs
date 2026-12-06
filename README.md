@@ -43,9 +43,9 @@ The LLM stack lives in `src/llm/`. The pages do not call it yet. With no key, no
 
 | Variable | Default | What it does |
 |---|---|---|
-| `LLM_API_KEY` | none | Key for the LLM provider. Without it no client is built and the status is "LLM not configured, running on rules". It is never logged. |
+| `LLM_API_KEY` | none | Key for the LLM provider. Without it no client is built and the status is "LLM not configured, running on rules". A keyless local endpoint still needs this set to any value. It is never logged. |
 | `LLM_BASE_URL` | `https://api.x.ai/v1` | Base URL of an OpenAI-compatible chat completions API. |
-| `LLM_MODEL` | `grok-4.20-0309-non-reasoning` | Model id sent with each request. A dated xAI release, so the model does not change under the app. |
+| `LLM_MODEL` | `grok-4.20-0309-non-reasoning` | Model id sent with each request. Must be set for a local endpoint. The default is a dated xAI release, so the model does not change under the app. |
 | `LLM_TIMEOUT_MS` | `8000` | Time limit for one LLM attempt, in milliseconds. |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature, from 0 to 2. 0 keeps answers as repeatable as the provider allows. |
 | `LLM_JSON_MODE` | `json_object` | How the request asks for JSON: `none`, `json_object` or `json_schema`. Replies are parsed and checked either way. |

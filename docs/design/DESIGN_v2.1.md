@@ -3,7 +3,7 @@
 > v2.1, 2026-12-04, after the second review round. Applies on top of `DESIGN_v2.md`; where they conflict, this file wins.
 > Both reviewers agreed on these 15 changes, and the developer closed the design.
 
-> Note, 2026-12-06: Ollama was dropped as a supported and tested provider. The client stays OpenAI-compatible, so a local OpenAI-compatible endpoint works by configuration only. Set `LLM_MODEL` and raise `LLM_TIMEOUT_MS` for a large model. Items 7 and 8 below are unchanged.
+> Note, 2026-12-06: Ollama was dropped as a supported and tested provider. The client stays OpenAI-compatible, so a local OpenAI-compatible endpoint works by configuration only. `LLM_API_KEY` must be set to any value, because an empty key builds no client, and `LLM_MODEL` must be set. Raise `LLM_TIMEOUT_MS` for a large model. Items 7 and 8 below are unchanged.
 
 1. **§12 Stretch order:** objective + doc link → `proptest` → block-length UI → adaptive interview.
    Build the interview only after 3b is merged and the video rehearsal is done, and only as an LLM-free
