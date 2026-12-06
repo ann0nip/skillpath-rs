@@ -11,14 +11,10 @@ use crate::domain::{
 use askama::Template;
 use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use std::collections::BTreeSet;
-
 struct Chrome {
     title: String,
-    show_banner: bool,
-    banner: &'static str,
-    show_notice: bool,
-    notice: String,
+    banner: Option<&'static str>,
+    notice: Option<String>,
 }
 
 pub struct TotalLine {
@@ -109,11 +105,7 @@ struct ActionsTemplate {
 #[derive(Template)]
 #[template(path = "profile.html")]
 struct ProfileTemplate {
-    title: String,
-    show_banner: bool,
-    banner: &'static str,
-    show_notice: bool,
-    notice: String,
+    chrome: Chrome,
     has_profile: bool,
     hint: String,
     live: String,
@@ -128,11 +120,7 @@ struct ProfileTemplate {
 #[derive(Template)]
 #[template(path = "today.html")]
 struct TodayTemplate {
-    title: String,
-    show_banner: bool,
-    banner: &'static str,
-    show_notice: bool,
-    notice: String,
+    chrome: Chrome,
     show_diff: bool,
     diff: String,
     not_study_day: bool,
@@ -152,11 +140,7 @@ struct TodayTemplate {
 #[derive(Template)]
 #[template(path = "path.html")]
 struct PathTemplate {
-    title: String,
-    show_banner: bool,
-    banner: &'static str,
-    show_notice: bool,
-    notice: String,
+    chrome: Chrome,
     has_plan: bool,
     totals: String,
     remaining: u32,
@@ -173,11 +157,7 @@ struct PathTemplate {
 #[derive(Template)]
 #[template(path = "gap.html")]
 struct GapTemplate {
-    title: String,
-    show_banner: bool,
-    banner: &'static str,
-    show_notice: bool,
-    notice: String,
+    chrome: Chrome,
     has_profile: bool,
     goal_name: String,
     rows: Vec<GapRow>,
@@ -186,11 +166,7 @@ struct GapTemplate {
 #[derive(Template)]
 #[template(path = "progress.html")]
 struct ProgressTemplate {
-    title: String,
-    show_banner: bool,
-    banner: &'static str,
-    show_notice: bool,
-    notice: String,
+    chrome: Chrome,
     has_plan: bool,
     remaining: u32,
     eta: String,
@@ -203,11 +179,7 @@ struct ProgressTemplate {
 #[derive(Template)]
 #[template(path = "message.html")]
 struct MessageTemplate {
-    title: String,
-    show_banner: bool,
-    banner: &'static str,
-    show_notice: bool,
-    notice: String,
+    chrome: Chrome,
     message: String,
 }
 
@@ -236,11 +208,7 @@ pub fn gap_page(state: &AppState) -> Result<Response, AppError> {
         None => (false, String::new(), Vec::new()),
     };
     let body = render(&GapTemplate {
-        title: chrome.title,
-        show_banner: chrome.show_banner,
-        banner: chrome.banner,
-        show_notice: chrome.show_notice,
-        notice: chrome.notice,
+        chrome,
         has_profile,
         goal_name,
         rows,
@@ -259,7 +227,6 @@ pub fn path_page(state: &AppState, notice: Option<&str>) -> Result<Response, App
                 .as_ref()
                 .ok_or(AppError::Form("Save a profile first."))?;
             let goal = goal_of(state, &latest.goal_id)?;
-            let covered = goal_closure(&state.catalog, goal);
             let scratch = scratch_minutes(state, profile, goal)?;
             let saved = scratch.saturating_sub(latest.plan.total_minutes);
             let totals = render(&TotalsTemplate {
@@ -276,11 +243,7 @@ pub fn path_page(state: &AppState, notice: Option<&str>) -> Result<Response, App
                 saved_minutes: saved,
             })?;
             render(&PathTemplate {
-                title: chrome.title,
-                show_banner: chrome.show_banner,
-                banner: chrome.banner,
-                show_notice: chrome.show_notice,
-                notice: chrome.notice,
+                chrome,
                 has_plan: true,
                 totals,
                 remaining: latest.plan.remaining_minutes,
@@ -290,16 +253,12 @@ pub fn path_page(state: &AppState, notice: Option<&str>) -> Result<Response, App
                 block_minutes: state.config.block_minutes.get(),
                 show_diff: diff.is_some(),
                 diff: diff.unwrap_or_default(),
-                steps: step_rows(&state.catalog, &latest.plan.steps, &covered),
+                steps: step_rows(&state.catalog, &latest.plan.steps),
                 revision_id: latest.id.0,
             })?
         }
         None => render(&PathTemplate {
-            title: chrome.title,
-            show_banner: chrome.show_banner,
-            banner: chrome.banner,
-            show_notice: chrome.show_notice,
-            notice: chrome.notice,
+            chrome,
             has_plan: false,
             totals: String::new(),
             remaining: 0,
@@ -323,11 +282,7 @@ pub fn progress_page(state: &AppState) -> Result<Response, AppError> {
         Some(latest) => {
             let (done, next, later) = progress_lists(&state.catalog, latest);
             render(&ProgressTemplate {
-                title: chrome.title,
-                show_banner: chrome.show_banner,
-                banner: chrome.banner,
-                show_notice: chrome.show_notice,
-                notice: chrome.notice,
+                chrome,
                 has_plan: true,
                 remaining: latest.plan.remaining_minutes,
                 eta: latest.plan.eta.to_string(),
@@ -338,11 +293,7 @@ pub fn progress_page(state: &AppState) -> Result<Response, AppError> {
             })?
         }
         None => render(&ProgressTemplate {
-            title: chrome.title,
-            show_banner: chrome.show_banner,
-            banner: chrome.banner,
-            show_notice: chrome.show_notice,
-            notice: chrome.notice,
+            chrome,
             has_plan: false,
             remaining: 0,
             eta: String::new(),
@@ -384,14 +335,7 @@ pub fn fail(state: &AppState, err: AppError) -> Result<Response, AppError> {
     }
     let message = err.client_message();
     let chrome = chrome(state, "That did not work", None);
-    let body = render(&MessageTemplate {
-        title: chrome.title,
-        show_banner: chrome.show_banner,
-        banner: chrome.banner,
-        show_notice: chrome.show_notice,
-        notice: chrome.notice,
-        message,
-    })?;
+    let body = render(&MessageTemplate { chrome, message })?;
     Ok(page(StatusCode::UNPROCESSABLE_ENTITY, body))
 }
 
@@ -442,11 +386,7 @@ fn today_page(
         ),
     };
     let body = render(&TodayTemplate {
-        title: chrome.title,
-        show_banner: chrome.show_banner,
-        banner: chrome.banner,
-        show_notice: chrome.show_notice,
-        notice: chrome.notice,
+        chrome,
         show_diff: diff.is_some(),
         diff: diff.unwrap_or_default(),
         not_study_day: !is_study_day(state.clock.today(), days),
@@ -496,11 +436,7 @@ fn profile_page(
         None => (60, 5, String::new(), None, String::new(), String::new()),
     };
     let body = render(&ProfileTemplate {
-        title: chrome.title,
-        show_banner: chrome.show_banner,
-        banner: chrome.banner,
-        show_notice: chrome.show_notice,
-        notice: chrome.notice,
+        chrome,
         has_profile: snap.profile.is_some(),
         hint,
         live,
@@ -566,23 +502,7 @@ fn goal_of<'a>(state: &'a AppState, id: &crate::domain::GoalId) -> Result<&'a Go
     state.catalog.goal(id.as_str()).ok_or(AppError::UnknownGoal)
 }
 
-fn goal_closure(catalog: &Catalog, goal: &Goal) -> BTreeSet<SkillId> {
-    let mut seen = BTreeSet::new();
-    let mut queue: Vec<SkillId> = goal.required.iter().map(|skill| skill.skill_id).collect();
-    while let Some(id) = queue.pop() {
-        if !seen.insert(id) {
-            continue;
-        }
-        queue.extend(catalog.hard_prereqs(id));
-    }
-    seen
-}
-
-fn step_rows(
-    catalog: &Catalog,
-    steps: &[crate::domain::Step],
-    covered: &BTreeSet<SkillId>,
-) -> Vec<StepRow> {
+fn step_rows(catalog: &Catalog, steps: &[crate::domain::Step]) -> Vec<StepRow> {
     steps
         .iter()
         .map(|step| StepRow {
@@ -592,7 +512,7 @@ fn step_rows(
             action_label: action_label(step.action),
             minutes: step.minutes,
             reason: render_reason(&step.reason, catalog),
-            kept: !covered.contains(&step.skill_id),
+            kept: step.kept_from_previous_goal,
             blocks: step
                 .blocks
                 .iter()
@@ -861,13 +781,10 @@ fn date_text(date: Option<chrono::NaiveDate>) -> String {
 }
 
 fn chrome(state: &AppState, title: &str, notice: Option<&str>) -> Chrome {
-    let status = Status::from_config(&state.config);
     Chrome {
         title: title.to_owned(),
-        show_banner: status.is_some(),
-        banner: status.map(Status::text).unwrap_or(""),
-        show_notice: notice.is_some(),
-        notice: notice.unwrap_or("").to_owned(),
+        banner: Status::from_config(&state.config).map(Status::text),
+        notice: notice.map(str::to_owned),
     }
 }
 

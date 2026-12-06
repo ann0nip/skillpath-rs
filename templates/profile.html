@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% block content %}
-<h1>{{ title }}</h1>
+<h1>{{ chrome.title }}</h1>
 {% if !has_profile %}
   <p>Pick a goal and how much time you have. Skills come next, one at a time.</p>
   <form method="post" action="/profile">

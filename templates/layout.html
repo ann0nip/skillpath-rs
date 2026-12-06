@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ title }} · SkillPath</title>
+  <title>{{ chrome.title }} · SkillPath</title>
   <script src="/assets/htmx-2.0.11.min.js"></script>
   <script>
     htmx.config.responseHandling = [
@@ -126,12 +126,12 @@
       <a href="/progress">Progress</a>
     </nav>
   </header>
-  {% if show_banner %}
-    <p class="banner" role="status">{{ banner }}</p>
+  {% if let Some(text) = chrome.banner %}
+    <p class="banner" role="status">{{ text }}</p>
   {% endif %}
   <main>
-    {% if show_notice %}
-      <p class="notice" role="status">{{ notice }}</p>
+    {% if let Some(text) = chrome.notice %}
+      <p class="notice" role="status">{{ text }}</p>
     {% endif %}
     {% block content %}{% endblock %}
   </main>
