@@ -214,7 +214,9 @@ async fn action_timeout_leaves_the_breaker_usable() {
     assert!(advice.degraded);
     assert_eq!(
         advice.failure,
-        Some(AdviceFailure::ActionTimeout { seconds: 1 })
+        Some(AdviceFailure::ActionTimeout {
+            limit: Duration::from_secs(1),
+        })
     );
     assert_eq!(advice.value, Proposal { id: 1 });
     assert!(!stack.breaker_open());

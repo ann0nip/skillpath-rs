@@ -53,7 +53,7 @@ pub enum AdviceFailure {
     },
     BreakerOpen,
     ActionTimeout {
-        seconds: u64,
+        limit: Duration,
     },
     BadReply,
     UnknownSkill,
@@ -74,7 +74,9 @@ impl AdviceFailure {
                 format!("The provider refused the request (HTTP {status}). Check LLM_MODEL.")
             }
             Self::BreakerOpen => NOTICE_BREAKER_OPEN.to_owned(),
-            Self::ActionTimeout { seconds } => format!("Stopped at the {seconds} s limit."),
+            Self::ActionTimeout { limit } => {
+                format!("Stopped at the {} s limit.", format_seconds(*limit))
+            }
             Self::BadReply => "The reply was not usable.".to_owned(),
             Self::UnknownSkill => {
                 "The agent named a skill that is not in the catalog. Nothing was changed."
@@ -158,8 +160,8 @@ where
 /// [`run_task`] bounded by `limits.overall`. Dropping the future cancels the in-flight call.
 ///
 /// On expiry the rules fallback is returned with [`AdviceFailure::ActionTimeout`] and
-/// [`NOTICE_DEGRADED`]. `Timeout.seconds` is the per-call limit. `ActionTimeout.seconds`
-/// is the overall limit.
+/// [`NOTICE_DEGRADED`]. The per-call limit is `limits.call_timeout`. The overall
+/// limit is `limits.overall`, including a fraction of a second.
 pub async fn run_task_within<T, V, L>(
     llm: &L,
     validator: &V,
@@ -172,7 +174,7 @@ where
     L: Llm + ?Sized,
 {
     let fallback = task.fallback.clone();
-    let seconds = limits.overall.as_secs();
+    let limit = limits.overall;
     let budget = CallBudget {
         call_timeout: Some(limits.call_timeout),
         tries: Some(limits.tries),
@@ -184,7 +186,7 @@ where
             rules(
                 fallback,
                 NOTICE_DEGRADED,
-                Some(AdviceFailure::ActionTimeout { seconds }),
+                Some(AdviceFailure::ActionTimeout { limit }),
             )
         }
     }
@@ -375,7 +377,8 @@ fn clip(text: &str, max_chars: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::{LlmError, LlmResponse, ScriptedLlm};
+    use crate::llm::{Llm, LlmError, LlmResponse, ScriptedLlm};
+    use async_trait::async_trait;
     use serde::Deserialize;
 
     #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -460,6 +463,34 @@ mod tests {
         );
     }
 
+    struct Hang;
+
+    #[async_trait]
+    impl Llm for Hang {
+        async fn complete(&self, _request: LlmRequest) -> Result<LlmResponse, LlmError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn an_action_limit_under_one_second_is_not_printed_as_zero() {
+        let advice = run_task_within(
+            &Hang,
+            &Allow(4),
+            sample_task(1),
+            TaskLimits {
+                overall: Duration::from_millis(500),
+                call_timeout: Duration::from_secs(30),
+                tries: 1,
+            },
+        )
+        .await;
+        let text = advice.failure.expect("failure").notice();
+        assert_eq!(text, "Stopped at the 0.5 s limit.");
+        assert!(!text.contains("0 s"));
+        assert_eq!(advice.notice, Some(NOTICE_DEGRADED));
+    }
+
     #[test]
     fn failure_notices_name_the_case() {
         assert_eq!(AdviceFailure::NotConfigured.notice(), NOTICE_NOT_CONFIGURED);
@@ -512,8 +543,18 @@ mod tests {
         );
         assert_eq!(AdviceFailure::BreakerOpen.notice(), NOTICE_BREAKER_OPEN);
         assert_eq!(
-            AdviceFailure::ActionTimeout { seconds: 8 }.notice(),
+            AdviceFailure::ActionTimeout {
+                limit: Duration::from_secs(8),
+            }
+            .notice(),
             "Stopped at the 8 s limit."
+        );
+        assert_eq!(
+            AdviceFailure::ActionTimeout {
+                limit: Duration::from_millis(500),
+            }
+            .notice(),
+            "Stopped at the 0.5 s limit."
         );
         assert_eq!(
             AdviceFailure::BadReply.notice(),
