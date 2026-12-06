@@ -23,12 +23,14 @@ fn fresh_dir() -> PathBuf {
 }
 
 fn test_app(dir: &Path) -> Router {
+    test_app_on(dir, NaiveDate::from_ymd_opt(2026, 12, 7).expect("monday"))
+}
+
+fn test_app_on(dir: &Path, today: NaiveDate) -> Router {
     let config = Config::from_lookup(|_| None).expect("config");
     assert!(!config.llm.is_configured());
     let catalog = Arc::new(Catalog::from_embedded().expect("catalog"));
-    let clock = Arc::new(FixedClock::on(
-        NaiveDate::from_ymd_opt(2026, 12, 7).expect("monday"),
-    ));
+    let clock = Arc::new(FixedClock::on(today));
     let store = Store::open(dir).expect("store");
     router(AppState {
         config,
@@ -314,6 +316,32 @@ async fn done_completes_one_block_and_lowers_the_remaining_minutes() {
     assert!(body.contains("data-remaining=\"640\""));
     assert!(body.contains("data-next-part=\"2\""));
     assert_eq!(revisions(&dir), 2);
+}
+
+#[tokio::test]
+async fn saturday_is_not_a_study_day() {
+    let dir = fresh_dir();
+    let app = test_app_on(
+        &dir,
+        NaiveDate::from_ymd_opt(2026, 12, 5).expect("saturday"),
+    );
+    typescript_profile(&app).await;
+    build(&app).await;
+    let body = read(&app, "/").await;
+    assert!(body.contains("Not a study day"));
+    assert!(!body.contains("Can't today"));
+    assert_eq!(revisions(&dir), 1);
+    let (status, page, _) = send(
+        &app,
+        post(
+            "/today/cant",
+            &format!("revision_id={}", revision_id(&body)),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(page.contains("today is not a study day"));
+    assert_eq!(revisions(&dir), 1);
 }
 
 #[tokio::test]

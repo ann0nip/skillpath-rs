@@ -1,6 +1,9 @@
 {% extends "layout.html" %}
 {% block content %}
 <h1>Today</h1>
+{% if not_study_day %}
+  <p>Not a study day</p>
+{% endif %}
 {% if show_diff %}{{ diff|safe }}{% endif %}
 {% if has_next %}
   <article class="today-card" data-next-skill="{{ next_id }}" data-next-part="{{ next_part }}" data-remaining="{{ remaining }}">

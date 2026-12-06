@@ -4,8 +4,8 @@ use super::banner::Status;
 use super::error::AppError;
 use super::AppState;
 use crate::domain::{
-    gap, missed_day_available, next_block, plan_goal, render_reason, revision_diff, Action,
-    Catalog, GapItem, Goal, Level, Origin, PlanRevision, Profile, RevisionSource, SkillId,
+    gap, is_study_day, missed_day_available, next_block, plan_goal, render_reason, revision_diff,
+    Action, Catalog, GapItem, Goal, Level, Origin, PlanRevision, Profile, RevisionSource, SkillId,
     StepChange,
 };
 use askama::Template;
@@ -135,6 +135,7 @@ struct TodayTemplate {
     notice: String,
     show_diff: bool,
     diff: String,
+    not_study_day: bool,
     has_next: bool,
     next_id: u32,
     next_part: u16,
@@ -401,11 +402,12 @@ fn today_page(
 ) -> Result<Response, AppError> {
     let chrome = chrome(state, "Today", notice);
     let latest = snap.latest().ok_or(AppError::Form("Build a path first."))?;
+    let days = study_days(snap);
     let diff = diff_html(&snap.revisions, &state.catalog)?;
     let next = next_block(&latest.plan);
     let actions = render(&ActionsTemplate {
         started: false,
-        show_cant: can_miss(state, latest, study_days(snap)),
+        show_cant: can_miss(state, latest, days),
         revision_id: latest.id.0,
     })?;
     let (
@@ -447,6 +449,7 @@ fn today_page(
         notice: chrome.notice,
         show_diff: diff.is_some(),
         diff: diff.unwrap_or_default(),
+        not_study_day: !is_study_day(state.clock.today(), days),
         has_next,
         next_id,
         next_part,
