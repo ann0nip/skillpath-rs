@@ -52,6 +52,7 @@ The LLM stack lives in `src/llm/`. The pages do not call it yet. With no key, no
 | `LLM_BASE_URL` | `https://api.x.ai/v1` | Base URL of an OpenAI-compatible chat completions API. |
 | `LLM_MODEL` | `grok-4.20-0309-non-reasoning` | Model id sent with each request. Must be set for a local endpoint. The default is a dated xAI release, so the model does not change under the app. |
 | `LLM_TIMEOUT_MS` | `8000` | Time limit for one LLM attempt, in milliseconds. |
+| `LLM_ACTION_TIMEOUT_MS` | `25000` | Time limit for one coach action, including retries and one repair, in milliseconds. |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature, from 0 to 2. 0 keeps answers as repeatable as the provider allows. |
 | `LLM_JSON_MODE` | `json_object` | How the request asks for JSON: `none`, `json_object` or `json_schema`. Replies are parsed and checked either way. |
 | `LLM_RETRIES` | `1` | Extra attempts after a timeout, an HTTP 429 or an HTTP 5xx. A whole number from 0 to 5. Other failures are not retried. |

@@ -11,8 +11,8 @@ use super::types::{Llm, LlmRequest, LlmResponse};
 
 /// Reply used when chaos mode is `garbage`.
 pub const CHAOS_GARBAGE: &str = "not json";
-/// Reply used when chaos mode is `bad_ids`. Valid JSON, ids the catalog will not know.
-pub const CHAOS_BAD_IDS: &str = "{\"ids\":[999999]}";
+/// Reply used when chaos mode is `bad_ids`. Valid coach JSON with one unknown skill id.
+pub const CHAOS_BAD_IDS: &str = "{\"adjustments\":[{\"skill_id\":999999,\"action\":\"review\",\"because_skill_id\":26,\"reason\":\"chaos\"}]}";
 
 const SLOW_DELAY: Duration = Duration::from_secs(60);
 

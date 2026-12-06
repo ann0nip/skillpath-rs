@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde::de::DeserializeOwned;
 
 use super::error::LlmError;
@@ -10,6 +12,9 @@ pub const NOTICE_NOT_CONFIGURED: &str = "LLM not configured, running on rules";
 pub const NOTICE_KEY_REJECTED: &str = "LLM key rejected, running on rules";
 /// Shown when a call fails or the reply is still unusable after one repair.
 pub const NOTICE_DEGRADED: &str = "Agent unavailable — showing rule-based results";
+/// Shown when the breaker is open. The banner and the path panel share this text.
+pub const NOTICE_BREAKER_OPEN: &str =
+    "The agent is paused after repeated failures. Retry in a moment.";
 
 const REPLY_CLIP: usize = 2_000;
 
@@ -28,6 +33,72 @@ pub struct Advice<T> {
     pub degraded: bool,
     /// User-facing status. `None` when the model reply was used.
     pub notice: Option<&'static str>,
+    /// The specific case behind `notice`. `None` when the model reply was used.
+    pub failure: Option<AdviceFailure>,
+}
+
+/// Why a coach action did not use the model reply. The panel prints [`AdviceFailure::notice`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdviceFailure {
+    NotConfigured,
+    KeyRejected,
+    Timeout { seconds: u64, tries: u32 },
+    Unreachable,
+    Unavailable,
+    Refused { status: u16 },
+    BreakerOpen,
+    ActionTimeout { seconds: u64 },
+    BadReply,
+}
+
+impl AdviceFailure {
+    /// The sentence the path panel shows. Banner text for the shared cases
+    /// stays in the notice constants.
+    pub fn notice(&self) -> String {
+        match self {
+            Self::NotConfigured => NOTICE_NOT_CONFIGURED.to_owned(),
+            Self::KeyRejected => NOTICE_KEY_REJECTED.to_owned(),
+            Self::Timeout { seconds, tries } => {
+                format!("No answer in {seconds} s ({tries} tries).")
+            }
+            Self::Unreachable | Self::Unavailable => {
+                "The provider is unavailable. Try again.".to_owned()
+            }
+            Self::Refused { status } => {
+                format!("The provider refused the request (HTTP {status}). Check LLM_MODEL.")
+            }
+            Self::BreakerOpen => NOTICE_BREAKER_OPEN.to_owned(),
+            Self::ActionTimeout { seconds } => format!("Stopped at the {seconds} s limit."),
+            Self::BadReply => "The reply was not usable.".to_owned(),
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::NotConfigured => "not_configured",
+            Self::KeyRejected => "key_rejected",
+            Self::Timeout { .. } => "timeout",
+            Self::Unreachable => "unreachable",
+            Self::Unavailable => "unavailable",
+            Self::Refused { .. } => "refused",
+            Self::BreakerOpen => "breaker_open",
+            Self::ActionTimeout { .. } => "action_timeout",
+            Self::BadReply => "bad_reply",
+        }
+    }
+}
+
+/// Time bounds for one coach action. `tries` is one plus the configured retries.
+#[derive(Debug, Clone, Copy)]
+pub struct TaskLimits {
+    pub overall: Duration,
+    pub call_timeout: Duration,
+    pub tries: u32,
+}
+
+struct CallBudget {
+    timeout_seconds: u64,
+    tries: u32,
 }
 
 /// One LLM task. `fallback` is the deterministic result, computed by the caller.
@@ -61,6 +132,59 @@ where
     V: ProposalValidator<T> + ?Sized,
     L: Llm + ?Sized,
 {
+    run_loop(
+        llm,
+        validator,
+        task,
+        CallBudget {
+            timeout_seconds: 0,
+            tries: 1,
+        },
+    )
+    .await
+}
+
+/// [`run_task`] bounded by `limits.overall`. Dropping the future cancels the in-flight call.
+///
+/// On expiry the rules fallback is returned with [`AdviceFailure::ActionTimeout`] and
+/// [`NOTICE_DEGRADED`]. `Timeout.seconds` is the per-call limit. `ActionTimeout.seconds`
+/// is the overall limit.
+pub async fn run_task_within<T, V, L>(
+    llm: &L,
+    validator: &V,
+    task: Task<T>,
+    limits: TaskLimits,
+) -> Advice<T>
+where
+    T: DeserializeOwned + Clone,
+    V: ProposalValidator<T> + ?Sized,
+    L: Llm + ?Sized,
+{
+    let fallback = task.fallback.clone();
+    let seconds = limits.overall.as_secs();
+    let budget = CallBudget {
+        timeout_seconds: limits.call_timeout.as_secs(),
+        tries: limits.tries,
+    };
+    match tokio::time::timeout(limits.overall, run_loop(llm, validator, task, budget)).await {
+        Ok(advice) => advice,
+        Err(_elapsed) => {
+            tracing::warn!(kind = "action_timeout", "agent action stopped");
+            rules(
+                fallback,
+                NOTICE_DEGRADED,
+                Some(AdviceFailure::ActionTimeout { seconds }),
+            )
+        }
+    }
+}
+
+async fn run_loop<T, V, L>(llm: &L, validator: &V, task: Task<T>, budget: CallBudget) -> Advice<T>
+where
+    T: DeserializeOwned,
+    V: ProposalValidator<T> + ?Sized,
+    L: Llm + ?Sized,
+{
     let Task {
         system,
         user,
@@ -71,7 +195,7 @@ where
         .await
     {
         Ok(response) => response,
-        Err(err) => return rules(fallback, notice_for(&err)),
+        Err(err) => return failed(fallback, &err, &budget),
     };
     match interpret(&first.content, validator) {
         Ok(value) => from_model(value),
@@ -80,11 +204,35 @@ where
             match llm.complete(repair).await {
                 Ok(response) => match interpret(&response.content, validator) {
                     Ok(value) => from_model(value),
-                    Err(_) => rules(fallback, NOTICE_DEGRADED),
+                    Err(_) => {
+                        tracing::warn!(kind = "bad_reply", "agent fell back to rules");
+                        rules(fallback, NOTICE_DEGRADED, Some(AdviceFailure::BadReply))
+                    }
                 },
-                Err(err) => rules(fallback, notice_for(&err)),
+                Err(err) => failed(fallback, &err, &budget),
             }
         }
+    }
+}
+
+fn failed<T>(value: T, err: &LlmError, budget: &CallBudget) -> Advice<T> {
+    let failure = failure_for(err, budget);
+    tracing::warn!(kind = failure.kind(), "agent fell back to rules");
+    rules(value, notice_for(err), Some(failure))
+}
+
+fn failure_for(err: &LlmError, budget: &CallBudget) -> AdviceFailure {
+    match err {
+        LlmError::NotConfigured => AdviceFailure::NotConfigured,
+        LlmError::KeyRejected => AdviceFailure::KeyRejected,
+        LlmError::Timeout => AdviceFailure::Timeout {
+            seconds: budget.timeout_seconds,
+            tries: budget.tries,
+        },
+        LlmError::Unreachable => AdviceFailure::Unreachable,
+        LlmError::Unavailable { .. } => AdviceFailure::Unavailable,
+        LlmError::BadStatus { status } => AdviceFailure::Refused { status: *status },
+        LlmError::BreakerOpen => AdviceFailure::BreakerOpen,
     }
 }
 
@@ -100,12 +248,13 @@ fn notice_for(err: &LlmError) -> &'static str {
     }
 }
 
-fn rules<T>(value: T, notice: &'static str) -> Advice<T> {
+fn rules<T>(value: T, notice: &'static str, failure: Option<AdviceFailure>) -> Advice<T> {
     Advice {
         value,
         origin: AdviceOrigin::Rules,
         degraded: true,
         notice: Some(notice),
+        failure,
     }
 }
 
@@ -115,6 +264,7 @@ fn from_model<T>(value: T) -> Advice<T> {
         origin: AdviceOrigin::Llm,
         degraded: false,
         notice: None,
+        failure: None,
     }
 }
 
@@ -221,5 +371,35 @@ mod tests {
         assert!(advice.degraded);
         assert_eq!(advice.notice, Some(NOTICE_DEGRADED));
         assert_eq!(script.calls(), 1);
+    }
+
+    #[test]
+    fn failure_notices_name_the_case() {
+        assert_eq!(AdviceFailure::NotConfigured.notice(), NOTICE_NOT_CONFIGURED);
+        assert_eq!(AdviceFailure::KeyRejected.notice(), NOTICE_KEY_REJECTED);
+        assert_eq!(
+            AdviceFailure::Timeout {
+                seconds: 8,
+                tries: 2
+            }
+            .notice(),
+            "No answer in 8 s (2 tries)."
+        );
+        let unavailable = "The provider is unavailable. Try again.";
+        assert_eq!(AdviceFailure::Unreachable.notice(), unavailable);
+        assert_eq!(AdviceFailure::Unavailable.notice(), unavailable);
+        assert_eq!(
+            AdviceFailure::Refused { status: 404 }.notice(),
+            "The provider refused the request (HTTP 404). Check LLM_MODEL."
+        );
+        assert_eq!(AdviceFailure::BreakerOpen.notice(), NOTICE_BREAKER_OPEN);
+        assert_eq!(
+            AdviceFailure::ActionTimeout { seconds: 8 }.notice(),
+            "Stopped at the 8 s limit."
+        );
+        assert_eq!(
+            AdviceFailure::BadReply.notice(),
+            "The reply was not usable."
+        );
     }
 }

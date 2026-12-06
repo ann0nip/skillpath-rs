@@ -9,6 +9,7 @@ pub const LLM_API_KEY: &str = "LLM_API_KEY";
 pub const LLM_BASE_URL: &str = "LLM_BASE_URL";
 pub const LLM_MODEL: &str = "LLM_MODEL";
 pub const LLM_TIMEOUT_MS: &str = "LLM_TIMEOUT_MS";
+pub const LLM_ACTION_TIMEOUT_MS: &str = "LLM_ACTION_TIMEOUT_MS";
 pub const LLM_TEMPERATURE: &str = "LLM_TEMPERATURE";
 pub const LLM_JSON_MODE: &str = "LLM_JSON_MODE";
 pub const LLM_RETRIES: &str = "LLM_RETRIES";
@@ -22,6 +23,7 @@ pub const DEFAULT_BASE_URL: &str = "https://api.x.ai/v1";
 /// A dated xAI release, so the model does not change under the app.
 pub const DEFAULT_MODEL: &str = "grok-4.20-0309-non-reasoning";
 pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
+pub const DEFAULT_ACTION_TIMEOUT_MS: u64 = 25_000;
 pub const DEFAULT_TEMPERATURE: f32 = 0.0;
 pub const DEFAULT_RETRIES: u32 = 1;
 pub const DEFAULT_BREAKER_THRESHOLD: u32 = 2;
@@ -69,6 +71,8 @@ pub struct LlmConfig {
     pub model: String,
     /// Per attempt.
     pub timeout: Duration,
+    /// One coach action, including retries and the repair.
+    pub action_timeout: Duration,
     pub temperature: f32,
     pub json_mode: JsonMode,
     /// Extra attempts after a timeout, HTTP 429 or HTTP 5xx.
@@ -192,6 +196,7 @@ impl Config {
         let base_url_raw = get(LLM_BASE_URL);
         let model_raw = get(LLM_MODEL);
         let timeout_raw = get(LLM_TIMEOUT_MS);
+        let action_timeout_raw = get(LLM_ACTION_TIMEOUT_MS);
         let temperature_raw = get(LLM_TEMPERATURE);
         let json_mode_raw = get(LLM_JSON_MODE);
         let block_raw = get(SKILLPATH_BLOCK_MINUTES);
@@ -218,6 +223,20 @@ impl Config {
             Some(value) => match value.parse::<u64>() {
                 Ok(ms) if ms > 0 => ms,
                 _ => return Err(invalid(LLM_TIMEOUT_MS, value, "a positive whole number")),
+            },
+        };
+
+        let action_timeout_ms = match action_timeout_raw {
+            None => DEFAULT_ACTION_TIMEOUT_MS,
+            Some(value) => match value.parse::<u64>() {
+                Ok(ms) if ms > 0 => ms,
+                _ => {
+                    return Err(invalid(
+                        LLM_ACTION_TIMEOUT_MS,
+                        value,
+                        "a positive whole number",
+                    ))
+                }
             },
         };
 
@@ -319,6 +338,7 @@ impl Config {
                 base_url,
                 model,
                 timeout: Duration::from_millis(timeout_ms),
+                action_timeout: Duration::from_millis(action_timeout_ms),
                 temperature,
                 json_mode,
                 retries,
@@ -361,6 +381,10 @@ mod tests {
         assert_eq!(config.llm.base_url, DEFAULT_BASE_URL);
         assert_eq!(config.llm.model, DEFAULT_MODEL);
         assert_eq!(config.llm.timeout, Duration::from_millis(8000));
+        assert_eq!(
+            config.llm.action_timeout,
+            Duration::from_millis(DEFAULT_ACTION_TIMEOUT_MS)
+        );
         assert_eq!(config.llm.temperature, 0.0);
         assert_eq!(config.llm.json_mode, JsonMode::JsonObject);
         assert_eq!(config.llm.retries, DEFAULT_RETRIES);
@@ -403,6 +427,7 @@ mod tests {
             (LLM_BASE_URL, " http://localhost:11434/v1/ "),
             (LLM_MODEL, "some-model"),
             (LLM_TIMEOUT_MS, "60000"),
+            (LLM_ACTION_TIMEOUT_MS, "8000"),
             (LLM_TEMPERATURE, "0.5"),
             (LLM_JSON_MODE, "none"),
             (SKILLPATH_BLOCK_MINUTES, "25"),
@@ -415,6 +440,7 @@ mod tests {
         assert_eq!(config.llm.base_url, "http://localhost:11434/v1");
         assert_eq!(config.llm.model, "some-model");
         assert_eq!(config.llm.timeout, Duration::from_secs(60));
+        assert_eq!(config.llm.action_timeout, Duration::from_secs(8));
         assert_eq!(config.llm.temperature, 0.5);
         assert_eq!(config.llm.json_mode, JsonMode::None);
         assert_eq!(config.block_minutes.get(), 25);
@@ -477,6 +503,7 @@ mod tests {
             LLM_BASE_URL,
             LLM_MODEL,
             LLM_TIMEOUT_MS,
+            LLM_ACTION_TIMEOUT_MS,
             LLM_TEMPERATURE,
             LLM_JSON_MODE,
             SKILLPATH_BLOCK_MINUTES,
@@ -496,6 +523,8 @@ mod tests {
             (LLM_BASE_URL, "api.x.ai"),
             (LLM_TIMEOUT_MS, "0"),
             (LLM_TIMEOUT_MS, "8s"),
+            (LLM_ACTION_TIMEOUT_MS, "0"),
+            (LLM_ACTION_TIMEOUT_MS, "8s"),
             (LLM_TEMPERATURE, "3"),
             (LLM_TEMPERATURE, "NaN"),
             (LLM_JSON_MODE, "json"),
