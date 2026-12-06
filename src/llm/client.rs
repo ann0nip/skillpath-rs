@@ -172,16 +172,16 @@ impl Llm for OpenAiCompat {
             return Err(status_error(status));
         }
 
-        let parsed = match response.json::<ChatCompletion>().await {
-            Ok(parsed) => parsed,
-            Err(_) => return Err(LlmError::BadStatus { status }),
-        };
+        let parsed = response
+            .json::<ChatCompletion>()
+            .await
+            .map_err(|_| LlmError::NoCompletion)?;
         let content = parsed
             .choices
             .into_iter()
             .next()
             .and_then(|choice| choice.message.content)
-            .ok_or(LlmError::BadStatus { status })?;
+            .ok_or(LlmError::NoCompletion)?;
         Ok(LlmResponse::new(content))
     }
 }
@@ -316,6 +316,27 @@ mod tests {
             "malformed request",
         ] {
             assert!(!text.contains(secret), "logs contain {secret}");
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_2xx_reply_without_a_completion_is_not_a_refusal() {
+        let request = LlmRequest::new("system", "user");
+        for body in [
+            MARKER,
+            r#"{"choices":[]}"#,
+            r#"{"choices":[{"message":{}}]}"#,
+        ] {
+            let (base, hits) = serve(200, body).await;
+            let err = stack_for(&base)
+                .llm()
+                .complete(request.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(err, crate::llm::LlmError::NoCompletion, "{body}");
+            assert!(!err.is_retryable(), "{body}");
+            assert!(!err.is_transport(), "{body}");
+            assert_eq!(hits.load(Ordering::SeqCst), 1, "{body}");
         }
     }
 }

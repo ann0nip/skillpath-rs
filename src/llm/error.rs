@@ -16,9 +16,13 @@ pub enum LlmError {
     #[error("LLM provider unavailable ({status})")]
     Unavailable { status: u16 },
 
-    /// Any other HTTP status, or a 2xx body that is not a chat completion.
+    /// Any other non-2xx HTTP status.
     #[error("LLM provider rejected the request ({status})")]
     BadStatus { status: u16 },
+
+    /// A 2xx reply that is not a chat completion or has no message content.
+    #[error("LLM reply has no completion")]
+    NoCompletion,
 
     #[error("LLM breaker is open")]
     BreakerOpen,
@@ -37,6 +41,7 @@ impl LlmError {
             | Self::KeyRejected
             | Self::Unreachable
             | Self::BadStatus { .. }
+            | Self::NoCompletion
             | Self::BreakerOpen
             | Self::NotConfigured => false,
         }
@@ -50,6 +55,7 @@ impl LlmError {
             Self::Unavailable { .. }
             | Self::KeyRejected
             | Self::BadStatus { .. }
+            | Self::NoCompletion
             | Self::BreakerOpen
             | Self::NotConfigured => false,
         }
