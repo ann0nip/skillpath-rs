@@ -241,7 +241,7 @@ Startup fails with a clear error if any check fails.
 ### 7.1 Client
 - A `Llm` trait with an async `complete` method, and one OpenAI-compatible HTTP implementation configured by `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`.
 - Use the provider's JSON mode (`response_format`) where it is supported, but never depend on it.
-- Providers: a mock in tests, local Ollama for offline development, xAI for the video. **Test against xAI from Batch 3a onwards**, not only Ollama: JSON behaviour differs between models.
+- Providers: a mock in tests, and xAI for the demo. The client stays OpenAI-compatible. Ollama was dropped.
 
 ### 7.2 Decorator stack
 
@@ -378,7 +378,7 @@ Each batch is one PR with a closed brief, merged with a merge commit and carryin
 | Sat | **2b — UI, no LLM** | askama + htmx pages: manual profile with availability, gap (add/remove), path, Today view, progress, missed day, "easy", goal change, diff component; demo seed | Capabilities 1–4 work end to end with no LLM |
 | Sun | **3a — LLM infrastructure** | `Llm` trait, OpenAI-compatible client, Timeout/Retry/Breaker/Chaos, tolerant parsing, validators, agent loop, origin badges, degraded banner, dev chaos toggle; profile from text; transfer skips with reasons | §7.6 rows 1–5 and 8 are tested; works against xAI |
 | Mon | **3b — Argue + recovery** | Argue the order (Accept / Warn / Counter, with fallback controls); recovery with diff and Apply/Keep | Every §7.6 row is tested. **Features freeze Monday night**; rehearse the video |
-| Tue | **4 — Polish and submit** | README (how to run, env vars, Ollama/xAI, tests, forcing degraded mode, failure matrix), worklog review, final recording | Submitted Tuesday night (local time) |
+| Tue | **4 — Polish and submit** | README (how to run, env vars, xAI, tests, forcing degraded mode, failure matrix), worklog review, final recording | Submitted Tuesday night (local time) |
 
 If a day slips, cut from the stretch list (§12), never from §9.
 
@@ -441,5 +441,5 @@ Push back on any of these if you see a better option (§0.2):
 5. The 35 % review factor and the breaker thresholds (2 failed calls / 60 s).
 6. Apply/Keep vs auto-apply + undo for recovery.
 7. Today view as the home page, or as a tab.
-8. Keep Ollama at all, or develop only against xAI (one model means one set of prompt behaviours)?
+8. Decided: Ollama is dropped. Develop and demo on xAI only. The client stays OpenAI-compatible.
 9. Any requirement in the starter kit spec that this design misses?
