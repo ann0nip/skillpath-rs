@@ -82,6 +82,16 @@ pub enum Action {
     Learn,
 }
 
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Skip => "skip",
+            Self::Review => "review",
+            Self::Learn => "learn",
+        })
+    }
+}
+
 /// Identity of one stored plan. Append-only: a new revision gets a new id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RevisionId(pub u64);
@@ -101,6 +111,8 @@ pub enum RevisionSource {
     Argue,
     Recovery,
     UserEdit,
+    /// A learner applied a coach proposal. Older files never contain this.
+    Agent,
 }
 
 /// Where a profile field came from.

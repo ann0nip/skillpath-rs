@@ -132,4 +132,7 @@ pub enum PlanError {
 
     #[error("there is no revision to append to")]
     EmptyRevisionLog,
+
+    #[error("an adjustment was rejected")]
+    AdjustmentRejected,
 }

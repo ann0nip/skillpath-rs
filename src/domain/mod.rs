@@ -1,6 +1,7 @@
 //! Deterministic planning core: catalog, gap analysis, plan, revisions and diff.
 //! Pure functions only. No IO.
 
+mod adjust;
 mod catalog;
 mod diff;
 mod error;
@@ -9,6 +10,7 @@ mod plan;
 mod revision;
 mod types;
 
+pub use adjust::{apply_adjustments, check_adjustments, Adjustment, AdjustmentProblem};
 pub use catalog::{Catalog, DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES};
 pub use diff::{diff, PlanDiff, StepChange};
 pub use error::{CatalogError, PlanError};

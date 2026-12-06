@@ -273,7 +273,7 @@ pub(crate) fn finalize(
 }
 
 /// No block is longer than the configured length or the minutes in a study day.
-fn capped_block(
+pub(crate) fn capped_block(
     configured: NonZeroU16,
     availability: &Availability,
 ) -> Result<NonZeroU16, PlanError> {

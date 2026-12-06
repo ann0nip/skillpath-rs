@@ -295,7 +295,7 @@ pub fn complete_step(
 }
 
 /// The first day the schedule may still use: the later of the stored anchor and today.
-fn schedule_from(anchor: NaiveDate, clock: &dyn Clock) -> NaiveDate {
+pub(crate) fn schedule_from(anchor: NaiveDate, clock: &dyn Clock) -> NaiveDate {
     let today = clock.today();
     if anchor > today {
         anchor
@@ -387,7 +387,7 @@ pub fn revision_diff(before: &PlanRevision, after: &PlanRevision) -> PlanDiff {
     diff(&before.plan, &after.plan)
 }
 
-fn child(
+pub(crate) fn child(
     current: &PlanRevision,
     source: RevisionSource,
     goal_id: GoalId,
