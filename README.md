@@ -144,7 +144,9 @@ CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scrip
 
 The developer's home stack is TypeScript (D1 in `.worklog/README.md`).
 They do not write the Rust. A coding agent writes it.
-Claude Code, named in that file for design and code review, reviews each pull request against idiomatic Rust and the brief.
+Claude Code, named in that file for design and code review, reviews pull requests against idiomatic Rust and the brief.
+From PR #15 on, each review is posted on its pull request.
+Earlier reviews are in the session logs (`agent-sessions/INDEX.md`).
 
 Steps arrive as closed briefs.
 `docs/design/DESIGN_v2.md` records each batch as one pull request with a closed brief.
@@ -206,7 +208,7 @@ Review the file by eye, then commit it. `scripts/check-redaction.sh` scans track
 ├── src/
 │   ├── main.rs          # Server entry. Loads ./.env, then the config
 │   ├── lib.rs           # Library root
-│   ├── config.rs        # Environment variables, read once at startup
+│   ├── config.rs        # Parses the environment that main.rs reads
 │   ├── domain/          # Catalog, gap, plan, revisions, and semantic diff
 │   ├── web/             # Pages, handlers, the path coach, and JSON storage
 │   └── llm/             # LLM advisor: client, decorators, parser, agent loop
@@ -222,7 +224,7 @@ Review the file by eye, then commit it. `scripts/check-redaction.sh` scans track
 
 ## Skills data
 
-The service loads `skills.json`. Each skill has exactly three fields:
+`skills.json` is compiled into the binary with `include_str!` (`src/domain/catalog.rs`). Each skill has exactly three fields:
 - `id`: Unique identifier
 - `name`: Skill name
 - `parent_id`: Optional parent. Hierarchy only, not a prerequisite tree. Prerequisites live in `skill_meta.json` (DESIGN_v2 §6.4).

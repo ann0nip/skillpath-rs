@@ -1,4 +1,4 @@
-//! Runtime configuration. Every environment variable the app reads is read here, once, at startup.
+//! Runtime configuration. `main` reads the environment and `./.env` once at startup; this module parses the values.
 
 use std::fmt;
 use std::num::NonZeroU16;
