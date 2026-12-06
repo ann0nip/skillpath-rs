@@ -10,7 +10,7 @@ use crate::domain::{
     Origin, Plan, PlanRevision, Profile, SkillId, SkillMeta, Strength,
 };
 use crate::llm::{
-    run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, Task, TaskLimits,
+    run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task, TaskLimits,
 };
 use serde::Deserialize;
 use std::sync::Arc;
@@ -72,7 +72,7 @@ struct CoachCheck {
 }
 
 impl ProposalValidator<AgentReply> for CoachCheck {
-    fn validate(&self, proposal: &AgentReply) -> Result<(), Vec<String>> {
+    fn validate(&self, proposal: &AgentReply) -> Result<(), Vec<RepairIssue>> {
         adjustments_from(&self.catalog, &self.profile, &self.plan, proposal).map(|_| ())
     }
 }
@@ -303,16 +303,16 @@ fn adjustments_from(
     profile: &Profile,
     plan: &Plan,
     reply: &AgentReply,
-) -> Result<Vec<Adjustment>, Vec<String>> {
+) -> Result<Vec<Adjustment>, Vec<RepairIssue>> {
     let mut adjustments = Vec::new();
     let mut problems = Vec::new();
     for wire in &reply.adjustments {
         let Some(skill_id) = catalog.skill_id(wire.skill_id) else {
-            problems.push(AdjustmentProblem::NotInCatalog(wire.skill_id).to_string());
+            problems.push(AdjustmentProblem::NotInCatalog(wire.skill_id).into());
             continue;
         };
         let Some(because) = catalog.skill_id(wire.because_skill_id) else {
-            problems.push(AdjustmentProblem::NotInCatalog(wire.because_skill_id).to_string());
+            problems.push(AdjustmentProblem::NotInCatalog(wire.because_skill_id).into());
             continue;
         };
         adjustments.push(Adjustment {
@@ -323,12 +323,21 @@ fn adjustments_from(
         });
     }
     if let Err(more) = check_adjustments(plan, profile, catalog, &adjustments) {
-        problems.extend(more.into_iter().map(|problem| problem.to_string()));
+        problems.extend(more.into_iter().map(RepairIssue::from));
     }
     if problems.is_empty() {
         Ok(adjustments)
     } else {
         Err(problems)
+    }
+}
+
+impl From<AdjustmentProblem> for RepairIssue {
+    fn from(problem: AdjustmentProblem) -> Self {
+        match problem {
+            AdjustmentProblem::NotInCatalog(id) => Self::UnknownSkill(id),
+            other => Self::Other(other.to_string()),
+        }
     }
 }
 
@@ -353,6 +362,21 @@ fn clip(text: &str, max_chars: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::{AgentReply, WireAdjustment};
+    use crate::domain::AdjustmentProblem;
+    use crate::llm::RepairIssue;
+
+    #[test]
+    fn an_unknown_skill_reads_like_not_in_catalog() {
+        let id = 999_999;
+        assert_eq!(
+            RepairIssue::UnknownSkill(id).to_string(),
+            AdjustmentProblem::NotInCatalog(id).to_string()
+        );
+        assert_eq!(
+            RepairIssue::from(AdjustmentProblem::NotInCatalog(id)),
+            RepairIssue::UnknownSkill(id)
+        );
+    }
 
     #[test]
     fn the_wire_format_rejects_unknown_fields() {

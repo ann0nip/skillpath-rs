@@ -13,7 +13,7 @@ use learning_path_service::config::{
     LLM_BASE_URL, LLM_JSON_MODE, LLM_MODEL, LLM_RETRIES, LLM_TEMPERATURE, LLM_TIMEOUT_MS,
 };
 use learning_path_service::llm::{
-    run_task, AdviceOrigin, LlmError, LlmRequest, LlmStack, ProposalValidator, Task,
+    run_task, AdviceOrigin, LlmError, LlmRequest, LlmStack, ProposalValidator, RepairIssue, Task,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -255,11 +255,11 @@ struct Proposal {
 struct Known;
 
 impl ProposalValidator<Proposal> for Known {
-    fn validate(&self, proposal: &Proposal) -> Result<(), Vec<String>> {
+    fn validate(&self, proposal: &Proposal) -> Result<(), Vec<RepairIssue>> {
         if proposal.id == 7 && !proposal.note.is_empty() {
             Ok(())
         } else {
-            Err(vec!["rejected".to_owned()])
+            Err(vec![RepairIssue::Other("rejected".to_owned())])
         }
     }
 }
