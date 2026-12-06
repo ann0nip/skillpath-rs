@@ -121,7 +121,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Add the Rust track in a free id range and keep the original 100 entries byte-for-byte. `SkillId` is a `u32` newtype. Curated prerequisites and Full/Partial transfers live in `skill_meta.json`; everything else gets defaults. Plans are append-only revisions with one semantic diff.
 - **Why:** The demo is a TypeScript developer aiming at a Rust backend. Numeric ids match the file. The same inputs always yield the same gap, order, durations and diff, with or without the LLM.
 - **Agent's role:** The agent wrote the skills, the catalog checks, and the pure functions. The developer reviews the curated graph.
-- **Commits:** `3d48ae4`, `9b3354f`, `875e4fa`, `5a1e04f`, `9ab2f3f`, `4cd3c0b`, `89167eb`, `474eee4`, `afb4822`, `ead2920`, `8b35d81`, `4c281eb`, `ecbcc69`, `1828c2d`, `0ddec52`, `caf69c7`, `9f6bbcd`, `23cb835`, `8514437`, `411edb8`, `acde8b3`, `b454f28`, `ac20b44`, `af2335b`, `afcfd71`, `c778716`, `13d965a`, `63972e1`, `2cfc73a`, `b1ced21`, `3bd17ec`, `489d113`, `72ac89e`, `b4c76d2`, `a1bd017`
+- **Commits:** `3d48ae4`, `9b3354f`, `875e4fa`, `5a1e04f`, `9ab2f3f`, `4cd3c0b`, `89167eb`, `474eee4`, `afb4822`, `ead2920`, `8b35d81`, `4c281eb`, `ecbcc69`, `1828c2d`, `0ddec52`, `caf69c7`, `9f6bbcd`, `23cb835`, `8514437`, `411edb8`, `acde8b3`, `b454f28`, `ac20b44`, `af2335b`, `afcfd71`, `c778716`, `13d965a`, `63972e1`, `2cfc73a`, `b1ced21`, `3bd17ec`, `489d113`, `72ac89e`, `b4c76d2`, `a1bd017`, `0cc6379`
 - **Looking back:** Too early to assess. The UI does not use the core yet.
 
 ---
@@ -135,7 +135,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** #[async_trait] trait Llm: Send + Sync, decorators generic over the inner client. No key builds no client ("LLM not configured, running on rules"). HTTP 401/403 is not retried and calls stop until restart or the chaos reset ("LLM key rejected, running on rules"). The provider body is never logged. xAI only; Ollama is dropped. The client stays OpenAI-compatible.
 - **Why:** The decorators stay small and testable with a mock, and async-trait is what lets AppState hold Arc<dyn Llm>. A missing or rejected key must not panic. One provider keeps the demo on the same path as the client.
 - **Agent's role:** The brief fixed the decision. The agent wrote the stack and the mock tests. The developer makes the one real xAI call before merge.
-- **Commits:** `9f64c0a`, `20abbba`, `367d811`, `a1cc0d4`, `692bc3f`, `30f4208`, `f2fc8fd`, `0bd3a3b`, `43acb47`, `856a3c3`, `5a213e3`, `0cb44f7`, `1419e39`, `1458de3`, `9199d3f`, `9ac8bc7`, `2cdd499`
+- **Commits:** `9f64c0a`, `20abbba`, `367d811`, `a1cc0d4`, `692bc3f`, `30f4208`, `f2fc8fd`, `0bd3a3b`, `43acb47`, `856a3c3`, `5a213e3`, `0cb44f7`, `1419e39`, `1458de3`, `9199d3f`, `9ac8bc7`, `2cdd499`, `058b256`
 - **Looking back:** Too early to assess.
 - **Design:** DESIGN_v2 no longer lists Ollama as a provider. The client stays OpenAI-compatible.
 
@@ -150,7 +150,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** The rules path renders first. The coach may only cheapen a step by one level, and only when a curated transfer comes from a skill the learner already knows. Rust checks the reply, allows one repair, then keeps the rules path. The learner presses Apply. The same OpenAI-compatible client can point at local Ollama, OpenRouter, or xAI. The demo model is local Ollama `qwen2.5:7b`, unless an OpenRouter key is used. This replaces D7's provider choice (xAI only; Ollama is dropped): the demo provider is decided separately, and local Ollama is used for development and tests.
 - **Why:** Grounded, bounded, easy to show, and safe to fail. A bad reply cannot add steps or replace the plan.
 - **Agent's role:** The brief fixed the scope. The agent wired the coach into `/path`, the checks, and a notice for each failure. The developer runs the local model.
-- **Commits:** `7540725`, `2cdd499`, `42b68f8`, `7ef53a0`, `cd24c3c`
+- **Commits:** `7540725`, `2cdd499`, `42b68f8`, `7ef53a0`, `cd24c3c`, `0cc6379`, `9cf02f1`, `91d90fa`
 - **Looking back:** Too early to assess.
 - **Fallback:** Rules first, one repair, a typed notice per failure, an overall time limit, the banner read from the stack, and a chaos toggle that resets the breaker.
 
