@@ -37,7 +37,7 @@ The first command should list the commits for that decision. The second should s
 |---|---|
 | Stack you built in | Rust |
 | Interface (API, CLI, UI, other) | Web UI (axum + askama + htmx) |
-| Coding agent(s) and model(s) | Cursor cloud agent (implementation); Claude Code (design and code review) |
+| Coding agent(s) and model(s) | Cursor cloud agents (grok-4.7) for feature batches; Claude Code (Claude Opus 5.5) for setup, reviews and audits |
 | LLM used in the agent feature | OpenAI-compatible client: OpenRouter x-ai/grok-4.20 for the demo; local Ollama for development and tests; mock in tests |
 | Extensions built, if any | None |
 
