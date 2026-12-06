@@ -57,13 +57,23 @@ impl AppError {
             }
         }
     }
+
+    fn server_kind(&self) -> &'static str {
+        match self {
+            Self::Store => "store",
+            Self::GoalMismatch => "goal_mismatch",
+            Self::Render => "template",
+            Self::LockPoisoned => "poisoned",
+            Self::Plan(_) | Self::UnknownSkill | Self::UnknownGoal | Self::Form(_) => "client",
+        }
+    }
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = self.status();
         if status.is_server_error() {
-            tracing::error!("request failed");
+            tracing::error!(kind = self.server_kind(), "request failed");
         }
         (status, self.client_message()).into_response()
     }

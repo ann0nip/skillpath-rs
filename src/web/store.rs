@@ -74,7 +74,7 @@ impl Store {
     /// An empty directory is an empty profile and no plan.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self, AppError> {
         let dir = dir.into();
-        fs::create_dir_all(&dir).map_err(|_| AppError::Store)?;
+        fs::create_dir_all(&dir).map_err(io_failure)?;
         let memory = load(&dir)?;
         Ok(Self {
             dir,
@@ -83,7 +83,7 @@ impl Store {
     }
 
     pub fn snapshot(&self) -> Result<Snapshot, AppError> {
-        let guard = self.inner.read().map_err(|_| AppError::LockPoisoned)?;
+        let guard = self.inner.read().map_err(|_| poisoned())?;
         Ok(Snapshot {
             profile: guard.profile.clone(),
             revisions: revisions_of(&guard),
@@ -114,7 +114,7 @@ impl Store {
         &self,
         f: impl FnOnce(&mut Memory) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let mut guard = self.inner.write().map_err(|_| AppError::LockPoisoned)?;
+        let mut guard = self.inner.write().map_err(|_| poisoned())?;
         let mut next = guard.clone();
         let value = f(&mut next)?;
         if !goals_match(&next) {
@@ -131,7 +131,7 @@ impl Store {
         if !goals_match(&memory) {
             return Err(AppError::Store);
         }
-        let mut guard = self.inner.write().map_err(|_| AppError::LockPoisoned)?;
+        let mut guard = self.inner.write().map_err(|_| poisoned())?;
         write_atomic(&self.dir, &memory)?;
         *guard = memory;
         Ok(())
@@ -161,12 +161,12 @@ fn load(dir: &Path) -> Result<Memory, AppError> {
     if !path.exists() {
         return Ok(Memory::empty());
     }
-    let bytes = fs::read(&path).map_err(|_| AppError::Store)?;
-    let stored: StoredState = serde_json::from_slice(&bytes).map_err(|_| AppError::Store)?;
+    let bytes = fs::read(&path).map_err(io_failure)?;
+    let stored: StoredState = serde_json::from_slice(&bytes).map_err(json_failure)?;
     let log = if stored.revisions.is_empty() {
         None
     } else {
-        Some(RevisionLog::from_revisions(stored.revisions).map_err(|_| AppError::Store)?)
+        Some(RevisionLog::from_revisions(stored.revisions).map_err(revision_failure)?)
     };
     let memory = Memory {
         profile: stored.profile,
@@ -184,13 +184,33 @@ fn write_atomic(dir: &Path, memory: &Memory) -> Result<(), AppError> {
         profile: memory.profile.clone(),
         revisions: revisions_of(memory),
     };
-    let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|_| AppError::Store)?;
+    let mut bytes = serde_json::to_vec_pretty(&stored).map_err(json_failure)?;
     bytes.push(b'\n');
     let temp = dir.join(TEMP_NAME);
     let dest = dir.join(FILE_NAME);
-    fs::write(&temp, &bytes).map_err(|_| AppError::Store)?;
-    fs::rename(&temp, &dest).map_err(|_| AppError::Store)?;
+    fs::write(&temp, &bytes).map_err(io_failure)?;
+    fs::rename(&temp, &dest).map_err(io_failure)?;
     Ok(())
+}
+
+fn io_failure(err: std::io::Error) -> AppError {
+    tracing::error!(kind = ?err.kind(), "stored state could not be accessed");
+    AppError::Store
+}
+
+fn json_failure(err: serde_json::Error) -> AppError {
+    tracing::error!(kind = ?err.classify(), "stored state could not be parsed");
+    AppError::Store
+}
+
+fn revision_failure(err: crate::domain::PlanError) -> AppError {
+    tracing::error!(kind = %err, "stored revisions could not be loaded");
+    AppError::Store
+}
+
+fn poisoned() -> AppError {
+    tracing::error!(kind = "poisoned", "stored state lock is poisoned");
+    AppError::LockPoisoned
 }
 
 fn demo_profile(catalog: &Catalog) -> Result<Profile, AppError> {
