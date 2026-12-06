@@ -3,6 +3,7 @@
 use super::actions::{
     self, Apply, AvailabilityForm, GoalForm, ProfileForm, RemoveForm, RevisionForm, SkillForm,
 };
+use super::agent::{self, AgentApply, ChaosForm};
 use super::banner::STALE_NOTICE;
 use super::error::AppError;
 use super::view;
@@ -15,6 +16,8 @@ use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Value};
 
+use crate::config::ChaosMode;
+
 pub(super) fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -26,6 +29,9 @@ pub(super) fn router(state: AppState) -> Router {
         .route("/profile/goal", post(change_goal))
         .route("/gap", get(gap))
         .route("/path", get(path))
+        .route("/path/agent", post(review_path))
+        .route("/path/agent/apply", post(apply_agent))
+        .route("/dev/chaos", post(set_chaos))
         .route("/progress", get(progress))
         .route("/plan", post(build_plan))
         .route("/plan/update", post(update_plan))
@@ -132,7 +138,10 @@ async fn save_availability(
         Err(err) => return view::fail(&state, err),
     };
     match actions::save_availability(&state, form) {
-        Ok(Apply::Changed) => Ok(redirect("/path")),
+        Ok(Apply::Changed) => {
+            state.store_proposal(None)?;
+            Ok(redirect("/path"))
+        }
         Ok(Apply::Saved | Apply::Unchanged | Apply::Stale) => Ok(redirect("/profile")),
         Err(err) => view::fail(&state, err),
     }
@@ -147,7 +156,10 @@ async fn change_goal(
         Err(err) => return view::fail(&state, err),
     };
     match actions::set_goal(&state, form) {
-        Ok(Apply::Changed) => Ok(redirect("/path")),
+        Ok(Apply::Changed) => {
+            state.store_proposal(None)?;
+            Ok(redirect("/path"))
+        }
         Ok(Apply::Saved | Apply::Unchanged) => Ok(redirect("/profile")),
         Ok(Apply::Stale) => view::profile(&state, Some(STALE_NOTICE)),
         Err(err) => view::fail(&state, err),
@@ -170,7 +182,11 @@ async fn update_plan(
         Err(err) => return view::fail(&state, err),
     };
     match actions::update_path(&state, form) {
-        Ok(Apply::Changed | Apply::Saved | Apply::Unchanged) => Ok(redirect("/path")),
+        Ok(Apply::Changed) => {
+            state.store_proposal(None)?;
+            Ok(redirect("/path"))
+        }
+        Ok(Apply::Saved | Apply::Unchanged) => Ok(redirect("/path")),
         Ok(Apply::Stale) => view::path_page(&state, Some(STALE_NOTICE)),
         Err(err) => view::fail(&state, err),
     }
@@ -185,7 +201,11 @@ async fn mark_done(
         Err(err) => return view::fail(&state, err),
     };
     match actions::mark_done(&state, form) {
-        Ok(Apply::Changed | Apply::Saved | Apply::Unchanged) => Ok(redirect("/")),
+        Ok(Apply::Changed) => {
+            state.store_proposal(None)?;
+            Ok(redirect("/"))
+        }
+        Ok(Apply::Saved | Apply::Unchanged) => Ok(redirect("/")),
         Ok(Apply::Stale) => view::home(&state, Some(STALE_NOTICE)),
         Err(err) => view::fail(&state, err),
     }
@@ -200,10 +220,69 @@ async fn cant_today(
         Err(err) => return view::fail(&state, err),
     };
     match actions::cant_today(&state, form) {
-        Ok(Apply::Changed | Apply::Saved | Apply::Unchanged) => Ok(redirect("/")),
+        Ok(Apply::Changed) => {
+            state.store_proposal(None)?;
+            Ok(redirect("/"))
+        }
+        Ok(Apply::Saved | Apply::Unchanged) => Ok(redirect("/")),
         Ok(Apply::Stale) => view::home(&state, Some(STALE_NOTICE)),
         Err(err) => view::fail(&state, err),
     }
+}
+
+async fn review_path(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    form: Result<Form<RevisionForm>, FormRejection>,
+) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return view::fail(&state, err),
+    };
+    let outcome = match agent::review(&state, form.revision_id).await {
+        Ok(outcome) => outcome,
+        Err(err) => return view::fail(&state, err),
+    };
+    let message = outcome.message.as_deref();
+    if wants_partial(&headers) {
+        view::agent_fragment(&state, message)
+    } else {
+        view::path_with_coach(&state, message)
+    }
+}
+
+async fn apply_agent(
+    State(state): State<AppState>,
+    form: Result<Form<RevisionForm>, FormRejection>,
+) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return view::fail(&state, err),
+    };
+    match agent::apply_proposal(&state, form.revision_id) {
+        Ok(AgentApply::Applied) => Ok(redirect("/path")),
+        Ok(AgentApply::Stale) => view::path_with_coach(&state, Some(STALE_NOTICE)),
+        Ok(AgentApply::Rejected) => view::path_with_coach(
+            &state,
+            Some("The proposal could not be applied, so nothing was changed."),
+        ),
+        Err(err) => view::fail(&state, err),
+    }
+}
+
+async fn set_chaos(
+    State(state): State<AppState>,
+    form: Result<Form<ChaosForm>, FormRejection>,
+) -> Result<Response, AppError> {
+    let form = match read_form(form) {
+        Ok(form) => form,
+        Err(err) => return view::fail(&state, err),
+    };
+    let Some(mode) = ChaosMode::from_name(&form.mode) else {
+        return view::fail(&state, AppError::Form("Unknown chaos mode."));
+    };
+    state.llm.set_chaos(mode);
+    Ok(redirect("/path"))
 }
 
 fn partial_or_page(

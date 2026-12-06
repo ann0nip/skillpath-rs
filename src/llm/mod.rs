@@ -15,8 +15,8 @@ mod stack;
 mod types;
 
 pub use advise::{
-    run_task, Advice, AdviceOrigin, ProposalValidator, Task, NOTICE_DEGRADED, NOTICE_KEY_REJECTED,
-    NOTICE_NOT_CONFIGURED,
+    run_task, run_task_within, Advice, AdviceFailure, AdviceOrigin, ProposalValidator, Task,
+    TaskLimits, NOTICE_BREAKER_OPEN, NOTICE_DEGRADED, NOTICE_KEY_REJECTED, NOTICE_NOT_CONFIGURED,
 };
 pub use client::OpenAiCompat;
 pub use decorate::{Breaker, Chaos, KeyGate, Retry, Timeout, CHAOS_BAD_IDS, CHAOS_GARBAGE};

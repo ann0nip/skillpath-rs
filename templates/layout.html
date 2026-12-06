@@ -67,6 +67,7 @@
       border-radius: 0.6rem;
     }
     .banner { background: var(--banner); color: var(--banner-ink); }
+    .banner:empty { display: none; }
     main .notice, main .error { margin: 0 0 1rem; }
     .notice { background: #e7f0ec; color: var(--pine); }
     .error { background: #f8e4df; color: #6e2a22; }
@@ -112,6 +113,23 @@
     .profile-skill { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; align-items: center; margin: 0 0 0.45rem; }
     .profile-skill form { margin: 0; }
     .hint { color: var(--muted); }
+    .badge {
+      display: inline-block;
+      background: var(--copper);
+      color: white;
+      border-radius: 999px;
+      padding: 0.05rem 0.55rem;
+      font-size: 0.78rem;
+      letter-spacing: 0.04em;
+    }
+    .htmx-indicator { display: none; }
+    .htmx-indicator.htmx-request { display: block; }
+    footer.demo {
+      max-width: 52rem;
+      margin: 0 auto;
+      padding: 0 1.25rem 2.5rem;
+      color: var(--muted);
+    }
     a { color: var(--pine); }
   </style>
 </head>
@@ -126,14 +144,28 @@
       <a href="/progress">Progress</a>
     </nav>
   </header>
-  {% if let Some(text) = chrome.banner %}
-    <p class="banner" role="status">{{ text }}</p>
-  {% endif %}
+  <p id="status-banner" class="banner" role="status">{% if let Some(text) = chrome.banner %}{{ text }}{% endif %}</p>
   <main>
     {% if let Some(text) = chrome.notice %}
       <p class="notice" role="status">{{ text }}</p>
     {% endif %}
     {% block content %}{% endblock %}
   </main>
+  {% if let Some(demo) = chrome.demo %}
+    <footer class="demo">
+      <p>Demo controls</p>
+      <form method="post" action="/dev/chaos">
+        <label>Mode
+          <select name="mode">
+            {% for mode in demo.modes %}
+              <option value="{{ mode.value }}"{{ mode.selected }}>{{ mode.value }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit">Set mode</button>
+      </form>
+      <p class="hint">{{ demo.hint }}</p>
+    </footer>
+  {% endif %}
 </body>
 </html>

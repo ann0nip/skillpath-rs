@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde::de::DeserializeOwned;
 
 use super::error::LlmError;
@@ -10,6 +12,9 @@ pub const NOTICE_NOT_CONFIGURED: &str = "LLM not configured, running on rules";
 pub const NOTICE_KEY_REJECTED: &str = "LLM key rejected, running on rules";
 /// Shown when a call fails or the reply is still unusable after one repair.
 pub const NOTICE_DEGRADED: &str = "Agent unavailable — showing rule-based results";
+/// Shown when the breaker is open. The banner and the path panel share this text.
+pub const NOTICE_BREAKER_OPEN: &str =
+    "The agent is paused after repeated failures. Retry in a moment.";
 
 const REPLY_CLIP: usize = 2_000;
 
@@ -28,6 +33,85 @@ pub struct Advice<T> {
     pub degraded: bool,
     /// User-facing status. `None` when the model reply was used.
     pub notice: Option<&'static str>,
+    /// The specific case behind `notice`. `None` when the model reply was used.
+    pub failure: Option<AdviceFailure>,
+}
+
+/// Why a coach action did not use the model reply. The panel prints [`AdviceFailure::notice`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdviceFailure {
+    NotConfigured,
+    KeyRejected,
+    Timeout {
+        limit: Option<Duration>,
+        tries: Option<u32>,
+    },
+    Unreachable,
+    Unavailable,
+    Refused {
+        status: u16,
+    },
+    BreakerOpen,
+    ActionTimeout {
+        limit: Duration,
+    },
+    BadReply,
+    UnknownSkill,
+}
+
+impl AdviceFailure {
+    /// The sentence the path panel shows. Banner text for the shared cases
+    /// stays in the notice constants.
+    pub fn notice(&self) -> String {
+        match self {
+            Self::NotConfigured => NOTICE_NOT_CONFIGURED.to_owned(),
+            Self::KeyRejected => NOTICE_KEY_REJECTED.to_owned(),
+            Self::Timeout { limit, tries } => timeout_notice(*limit, *tries),
+            Self::Unreachable | Self::Unavailable => {
+                "The provider is unavailable. Try again.".to_owned()
+            }
+            Self::Refused { status } => {
+                format!("The provider refused the request (HTTP {status}). Check LLM_MODEL.")
+            }
+            Self::BreakerOpen => NOTICE_BREAKER_OPEN.to_owned(),
+            Self::ActionTimeout { limit } => {
+                format!("Stopped at the {} s limit.", format_seconds(*limit))
+            }
+            Self::BadReply => "The reply was not usable.".to_owned(),
+            Self::UnknownSkill => {
+                "The agent named a skill that is not in the catalog. Nothing was changed."
+                    .to_owned()
+            }
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::NotConfigured => "not_configured",
+            Self::KeyRejected => "key_rejected",
+            Self::Timeout { .. } => "timeout",
+            Self::Unreachable => "unreachable",
+            Self::Unavailable => "unavailable",
+            Self::Refused { .. } => "refused",
+            Self::BreakerOpen => "breaker_open",
+            Self::ActionTimeout { .. } => "action_timeout",
+            Self::BadReply => "bad_reply",
+            Self::UnknownSkill => "unknown_skill",
+        }
+    }
+}
+
+/// Time bounds for one coach action. `tries` is one plus the configured retries.
+#[derive(Debug, Clone, Copy)]
+pub struct TaskLimits {
+    pub overall: Duration,
+    pub call_timeout: Duration,
+    pub tries: u32,
+}
+
+struct CallBudget {
+    call_timeout: Option<Duration>,
+    tries: Option<u32>,
 }
 
 /// One LLM task. `fallback` is the deterministic result, computed by the caller.
@@ -61,6 +145,59 @@ where
     V: ProposalValidator<T> + ?Sized,
     L: Llm + ?Sized,
 {
+    run_loop(
+        llm,
+        validator,
+        task,
+        CallBudget {
+            call_timeout: None,
+            tries: None,
+        },
+    )
+    .await
+}
+
+/// [`run_task`] bounded by `limits.overall`. Dropping the future cancels the in-flight call.
+///
+/// On expiry the rules fallback is returned with [`AdviceFailure::ActionTimeout`] and
+/// [`NOTICE_DEGRADED`]. The per-call limit is `limits.call_timeout`. The overall
+/// limit is `limits.overall`, including a fraction of a second.
+pub async fn run_task_within<T, V, L>(
+    llm: &L,
+    validator: &V,
+    task: Task<T>,
+    limits: TaskLimits,
+) -> Advice<T>
+where
+    T: DeserializeOwned + Clone,
+    V: ProposalValidator<T> + ?Sized,
+    L: Llm + ?Sized,
+{
+    let fallback = task.fallback.clone();
+    let limit = limits.overall;
+    let budget = CallBudget {
+        call_timeout: Some(limits.call_timeout),
+        tries: Some(limits.tries),
+    };
+    match tokio::time::timeout(limits.overall, run_loop(llm, validator, task, budget)).await {
+        Ok(advice) => advice,
+        Err(_elapsed) => {
+            tracing::warn!(kind = "action_timeout", "agent action stopped");
+            rules(
+                fallback,
+                NOTICE_DEGRADED,
+                Some(AdviceFailure::ActionTimeout { limit }),
+            )
+        }
+    }
+}
+
+async fn run_loop<T, V, L>(llm: &L, validator: &V, task: Task<T>, budget: CallBudget) -> Advice<T>
+where
+    T: DeserializeOwned,
+    V: ProposalValidator<T> + ?Sized,
+    L: Llm + ?Sized,
+{
     let Task {
         system,
         user,
@@ -71,7 +208,7 @@ where
         .await
     {
         Ok(response) => response,
-        Err(err) => return rules(fallback, notice_for(&err)),
+        Err(err) => return failed(fallback, &err, &budget),
     };
     match interpret(&first.content, validator) {
         Ok(value) => from_model(value),
@@ -80,11 +217,88 @@ where
             match llm.complete(repair).await {
                 Ok(response) => match interpret(&response.content, validator) {
                     Ok(value) => from_model(value),
-                    Err(_) => rules(fallback, NOTICE_DEGRADED),
+                    Err(problems) => {
+                        let failure = if names_unknown_skill(&problems) {
+                            AdviceFailure::UnknownSkill
+                        } else {
+                            AdviceFailure::BadReply
+                        };
+                        tracing::warn!(kind = failure.kind(), "agent fell back to rules");
+                        rules(fallback, NOTICE_DEGRADED, Some(failure))
+                    }
                 },
-                Err(err) => rules(fallback, notice_for(&err)),
+                Err(err) => failed(fallback, &err, &budget),
             }
         }
+    }
+}
+
+fn failed<T>(value: T, err: &LlmError, budget: &CallBudget) -> Advice<T> {
+    let failure = failure_for(err, budget);
+    tracing::warn!(kind = failure.kind(), "agent fell back to rules");
+    rules(value, notice_for(err), Some(failure))
+}
+
+fn failure_for(err: &LlmError, budget: &CallBudget) -> AdviceFailure {
+    match err {
+        LlmError::NotConfigured => AdviceFailure::NotConfigured,
+        LlmError::KeyRejected => AdviceFailure::KeyRejected,
+        LlmError::Timeout => AdviceFailure::Timeout {
+            limit: budget.call_timeout,
+            tries: budget.tries,
+        },
+        LlmError::Unreachable => AdviceFailure::Unreachable,
+        LlmError::Unavailable { .. } => AdviceFailure::Unavailable,
+        LlmError::BadStatus { status } => AdviceFailure::Refused { status: *status },
+        LlmError::BreakerOpen => AdviceFailure::BreakerOpen,
+    }
+}
+
+fn names_unknown_skill(problems: &[String]) -> bool {
+    problems
+        .iter()
+        .any(|problem| problem.contains("is not in the catalog"))
+}
+
+fn timeout_notice(limit: Option<Duration>, tries: Option<u32>) -> String {
+    match (limit, tries) {
+        (Some(limit), Some(tries)) => format!(
+            "The model call timed out (limit {} s, {}).",
+            format_seconds(limit),
+            tries_phrase(tries)
+        ),
+        (Some(limit), None) => {
+            format!(
+                "The model call timed out (limit {} s).",
+                format_seconds(limit)
+            )
+        }
+        (None, Some(tries)) => format!("The model call timed out ({}).", tries_phrase(tries)),
+        (None, None) => "The model call timed out.".to_owned(),
+    }
+}
+
+/// Whole seconds stay whole. 500 ms is `0.5`, never `0`.
+fn format_seconds(limit: Duration) -> String {
+    let millis = limit.as_millis();
+    let whole = millis / 1000;
+    let frac = millis % 1000;
+    if frac == 0 {
+        whole.to_string()
+    } else {
+        let mut digits = format!("{frac:03}");
+        while digits.ends_with('0') {
+            digits.pop();
+        }
+        format!("{whole}.{digits}")
+    }
+}
+
+fn tries_phrase(tries: u32) -> String {
+    if tries == 1 {
+        "1 try".to_owned()
+    } else {
+        format!("{tries} tries")
     }
 }
 
@@ -100,12 +314,13 @@ fn notice_for(err: &LlmError) -> &'static str {
     }
 }
 
-fn rules<T>(value: T, notice: &'static str) -> Advice<T> {
+fn rules<T>(value: T, notice: &'static str, failure: Option<AdviceFailure>) -> Advice<T> {
     Advice {
         value,
         origin: AdviceOrigin::Rules,
         degraded: true,
         notice: Some(notice),
+        failure,
     }
 }
 
@@ -115,6 +330,7 @@ fn from_model<T>(value: T) -> Advice<T> {
         origin: AdviceOrigin::Llm,
         degraded: false,
         notice: None,
+        failure: None,
     }
 }
 
@@ -161,10 +377,11 @@ fn clip(text: &str, max_chars: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::{LlmError, LlmResponse, ScriptedLlm};
+    use crate::llm::{Llm, LlmError, LlmResponse, ScriptedLlm};
+    use async_trait::async_trait;
     use serde::Deserialize;
 
-    #[derive(Debug, Deserialize, PartialEq)]
+    #[derive(Debug, Clone, Deserialize, PartialEq)]
     struct Sample {
         id: u32,
     }
@@ -221,5 +438,131 @@ mod tests {
         assert!(advice.degraded);
         assert_eq!(advice.notice, Some(NOTICE_DEGRADED));
         assert_eq!(script.calls(), 1);
+        let text = advice.failure.expect("failure").notice();
+        assert_eq!(text, "The model call timed out.");
+        assert!(!text.contains("0 s"));
+    }
+
+    #[tokio::test]
+    async fn a_fractional_call_limit_is_not_printed_as_zero() {
+        let script = ScriptedLlm::always(Err(LlmError::Timeout));
+        let advice = run_task_within(
+            &script,
+            &Allow(4),
+            sample_task(1),
+            TaskLimits {
+                overall: Duration::from_secs(2),
+                call_timeout: Duration::from_millis(500),
+                tries: 1,
+            },
+        )
+        .await;
+        assert_eq!(
+            advice.failure.expect("failure").notice(),
+            "The model call timed out (limit 0.5 s, 1 try)."
+        );
+    }
+
+    struct Hang;
+
+    #[async_trait]
+    impl Llm for Hang {
+        async fn complete(&self, _request: LlmRequest) -> Result<LlmResponse, LlmError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn an_action_limit_under_one_second_is_not_printed_as_zero() {
+        let advice = run_task_within(
+            &Hang,
+            &Allow(4),
+            sample_task(1),
+            TaskLimits {
+                overall: Duration::from_millis(500),
+                call_timeout: Duration::from_secs(30),
+                tries: 1,
+            },
+        )
+        .await;
+        let text = advice.failure.expect("failure").notice();
+        assert_eq!(text, "Stopped at the 0.5 s limit.");
+        assert!(!text.contains("0 s"));
+        assert_eq!(advice.notice, Some(NOTICE_DEGRADED));
+    }
+
+    #[test]
+    fn failure_notices_name_the_case() {
+        assert_eq!(AdviceFailure::NotConfigured.notice(), NOTICE_NOT_CONFIGURED);
+        assert_eq!(AdviceFailure::KeyRejected.notice(), NOTICE_KEY_REJECTED);
+        assert_eq!(
+            AdviceFailure::Timeout {
+                limit: Some(Duration::from_secs(8)),
+                tries: Some(2),
+            }
+            .notice(),
+            "The model call timed out (limit 8 s, 2 tries)."
+        );
+        assert_eq!(
+            AdviceFailure::Timeout {
+                limit: Some(Duration::from_secs(8)),
+                tries: Some(1),
+            }
+            .notice(),
+            "The model call timed out (limit 8 s, 1 try)."
+        );
+        assert_eq!(
+            AdviceFailure::Timeout {
+                limit: Some(Duration::from_millis(500)),
+                tries: Some(1),
+            }
+            .notice(),
+            "The model call timed out (limit 0.5 s, 1 try)."
+        );
+        assert_eq!(
+            AdviceFailure::Timeout {
+                limit: Some(Duration::from_millis(1500)),
+                tries: Some(2),
+            }
+            .notice(),
+            "The model call timed out (limit 1.5 s, 2 tries)."
+        );
+        let unspecified = AdviceFailure::Timeout {
+            limit: None,
+            tries: None,
+        }
+        .notice();
+        assert_eq!(unspecified, "The model call timed out.");
+        assert!(!unspecified.contains("0 s"));
+        let unavailable = "The provider is unavailable. Try again.";
+        assert_eq!(AdviceFailure::Unreachable.notice(), unavailable);
+        assert_eq!(AdviceFailure::Unavailable.notice(), unavailable);
+        assert_eq!(
+            AdviceFailure::Refused { status: 404 }.notice(),
+            "The provider refused the request (HTTP 404). Check LLM_MODEL."
+        );
+        assert_eq!(AdviceFailure::BreakerOpen.notice(), NOTICE_BREAKER_OPEN);
+        assert_eq!(
+            AdviceFailure::ActionTimeout {
+                limit: Duration::from_secs(8),
+            }
+            .notice(),
+            "Stopped at the 8 s limit."
+        );
+        assert_eq!(
+            AdviceFailure::ActionTimeout {
+                limit: Duration::from_millis(500),
+            }
+            .notice(),
+            "Stopped at the 0.5 s limit."
+        );
+        assert_eq!(
+            AdviceFailure::BadReply.notice(),
+            "The reply was not usable."
+        );
+        assert_eq!(
+            AdviceFailure::UnknownSkill.notice(),
+            "The agent named a skill that is not in the catalog. Nothing was changed."
+        );
     }
 }

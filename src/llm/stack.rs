@@ -5,7 +5,7 @@ use async_trait::async_trait;
 
 use crate::config::{ChaosMode, Config};
 
-use super::advise::{NOTICE_DEGRADED, NOTICE_KEY_REJECTED, NOTICE_NOT_CONFIGURED};
+use super::advise::{NOTICE_BREAKER_OPEN, NOTICE_KEY_REJECTED, NOTICE_NOT_CONFIGURED};
 use super::client::OpenAiCompat;
 use super::decorate::{Breaker, BreakerState, Chaos, KeyGate, Retry, Timeout};
 use super::error::LlmError;
@@ -58,7 +58,7 @@ impl LlmShared {
         } else if self.key_rejected() {
             Some(NOTICE_KEY_REJECTED)
         } else if self.breaker_open() {
-            Some(NOTICE_DEGRADED)
+            Some(NOTICE_BREAKER_OPEN)
         } else {
             None
         }

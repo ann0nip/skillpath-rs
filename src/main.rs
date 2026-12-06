@@ -3,6 +3,7 @@
 use anyhow::Context;
 use learning_path_service::config::{Config, Seed, LLM_API_KEY};
 use learning_path_service::domain::{Catalog, SystemClock};
+use learning_path_service::llm::LlmStack;
 use learning_path_service::web::{router, AppState, Store};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -41,12 +42,8 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("seeded the demo profile and an initial plan");
     }
 
-    let app = router(AppState {
-        config,
-        catalog,
-        clock,
-        store,
-    });
+    let llm = LlmStack::from_config(&config).context("could not prepare the LLM")?;
+    let app = router(AppState::new(config, catalog, clock, store, llm));
 
     tracing::info!("Server listening on {ADDR}");
     axum::serve(listener, app).await.context("server failed")?;
