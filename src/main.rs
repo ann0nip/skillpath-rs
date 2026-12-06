@@ -29,6 +29,11 @@ async fn main() -> anyhow::Result<()> {
     let catalog = Arc::new(catalog);
     let clock = Arc::new(SystemClock);
     let store = Store::open(PathBuf::from("var")).context("could not open stored state")?;
+
+    // Bind first. A busy port must not replace the saved profile.
+    let listener = tokio::net::TcpListener::bind(ADDR)
+        .await
+        .with_context(|| format!("failed to bind to {ADDR}"))?;
     if config.seed == Seed::Demo {
         store
             .seed_demo(catalog.as_ref(), config.block_minutes, clock.as_ref())
@@ -43,9 +48,6 @@ async fn main() -> anyhow::Result<()> {
         store,
     });
 
-    let listener = tokio::net::TcpListener::bind(ADDR)
-        .await
-        .with_context(|| format!("failed to bind to {ADDR}"))?;
     tracing::info!("Server listening on {ADDR}");
     axum::serve(listener, app).await.context("server failed")?;
     Ok(())
