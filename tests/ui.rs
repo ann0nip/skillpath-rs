@@ -161,6 +161,27 @@ async fn build(app: &Router) {
     assert_eq!(location.as_deref(), Some("/"));
 }
 
+fn step_item(html: &str, skill: u32) -> &str {
+    let marker = format!("data-skill=\"{skill}\"");
+    let at = html
+        .find(&marker)
+        .unwrap_or_else(|| panic!("missing skill {skill}"));
+    let start = html[..at].rfind("<li").expect("list item");
+    let end = html[at..].find("</li>").expect("list item end") + at;
+    &html[start..end]
+}
+
+fn assert_stale(status: StatusCode, body: &str) {
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("This page was out of date, so nothing was changed."));
+}
+
+fn real_user_id() -> Option<u32> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = text.lines().find(|line| line.starts_with("Uid:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
 #[tokio::test]
 async fn home_is_onboarding_until_a_plan_exists_and_shows_the_rules_banner() {
     let dir = fresh_dir();
@@ -249,6 +270,15 @@ async fn an_unknown_skill_is_a_422_and_not_saved() {
     assert!(body.contains("id=\"profile-live\""));
     let snap = Store::open(&dir).expect("reopen").snapshot().expect("snap");
     assert!(snap.profile.expect("profile").skills.is_empty());
+
+    let (status, body, _) = send(&app, post("/profile/goal", "goal_id=nope")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("Unknown goal."));
+    let snap = Store::open(&dir).expect("reopen").snapshot().expect("snap");
+    assert_eq!(
+        snap.profile.expect("profile").goal_id.as_str(),
+        "rust-backend"
+    );
 }
 
 #[tokio::test]
@@ -451,7 +481,7 @@ async fn updating_the_path_adds_one_revision() {
 }
 
 #[tokio::test]
-async fn a_stale_done_form_does_not_apply() {
+async fn a_stale_revision_does_not_apply_on_any_plan_form() {
     let dir = fresh_dir();
     let app = test_app(&dir);
     typescript_profile(&app).await;
@@ -460,11 +490,32 @@ async fn a_stale_done_form_does_not_apply() {
     let id = revision_id(&home);
     let (status, _, location) = send(&app, post("/today/done", &format!("revision_id={id}"))).await;
     let _ = follow(&app, status, location).await;
-    let (status, body, _) = send(&app, post("/today/done", &format!("revision_id={id}"))).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("This page was out of date, so nothing was changed."));
-    assert!(body.contains("Remaining: 640 min"));
+    let kept = saved_plan(&dir);
     assert_eq!(revisions(&dir), 2);
+
+    let (status, body, _) = send(&app, post("/today/done", &format!("revision_id={id}"))).await;
+    assert_stale(status, &body);
+    let (status, body, _) = send(&app, post("/today/cant", &format!("revision_id={id}"))).await;
+    assert_stale(status, &body);
+    let (status, body, _) = send(
+        &app,
+        post(
+            "/profile/goal",
+            &format!("goal_id=rust-web&revision_id={id}"),
+        ),
+    )
+    .await;
+    assert_stale(status, &body);
+    let (status, body, _) = send(&app, post("/plan/update", &format!("revision_id={id}"))).await;
+    assert_stale(status, &body);
+
+    assert_eq!(revisions(&dir), 2);
+    assert_eq!(saved_plan(&dir), kept);
+    let snap = Store::open(&dir).expect("reopen").snapshot().expect("snap");
+    assert_eq!(
+        snap.profile.expect("profile").goal_id.as_str(),
+        "rust-backend"
+    );
 }
 
 #[tokio::test]
@@ -518,6 +569,8 @@ async fn a_half_done_step_dropped_by_the_new_goal_keeps_its_label() {
     let app = test_app(&dir);
     typescript_profile(&app).await;
     build(&app).await;
+    let fresh = read(&app, "/path").await;
+    assert!(!fresh.contains("from your previous goal"));
     let home = read(&app, "/").await;
     let (status, _, location) = send(
         &app,
@@ -540,9 +593,67 @@ async fn a_half_done_step_dropped_by_the_new_goal_keeps_its_label() {
     )
     .await;
     let body = follow(&app, status, location).await;
-    assert!(body.contains("data-skill=\"2000\""));
-    assert!(body.contains("from your previous goal"));
+    let item = step_item(&body, 2000);
+    assert!(item.contains("from your previous goal"));
+    assert_eq!(body.matches("from your previous goal").count(), 1);
     assert_eq!(revisions(&dir), 3);
+}
+
+#[tokio::test]
+async fn rust_web_totals_follow_the_replanned_path() {
+    let dir = fresh_dir();
+    let app = test_app(&dir);
+    typescript_profile(&app).await;
+    build(&app).await;
+    let home = read(&app, "/").await;
+    let (status, _, location) = send(
+        &app,
+        post(
+            "/profile/goal",
+            &format!("goal_id=rust-web&revision_id={}", revision_id(&home)),
+        ),
+    )
+    .await;
+    let body = follow(&app, status, location).await;
+    assert!(body.contains("From scratch: 570 min · Your path: 450 min · You save 120 min"));
+}
+
+#[tokio::test]
+async fn a_read_only_store_returns_a_generic_500() {
+    if real_user_id() == Some(0) {
+        eprintln!("skipped read-only store test: running as root");
+        return;
+    }
+    let dir = fresh_dir();
+    let app = test_app(&dir);
+    typescript_profile(&app).await;
+    build(&app).await;
+    let before = saved_plan(&dir);
+    let home = read(&app, "/").await;
+    let original = std::fs::metadata(&dir).expect("metadata").permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(&dir, readonly).expect("readonly");
+
+    let (status, body, _) = send(
+        &app,
+        post(
+            "/today/done",
+            &format!("revision_id={}", revision_id(&home)),
+        ),
+    )
+    .await;
+    std::fs::set_permissions(&dir, original).expect("restore");
+
+    if status == StatusCode::SEE_OTHER {
+        eprintln!("skipped read-only store test: the directory still accepted a write");
+        return;
+    }
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, "Something went wrong.");
+    assert!(!body.contains(&dir.display().to_string()));
+    assert_eq!(saved_plan(&dir).remaining_minutes, before.remaining_minutes);
+    assert_eq!(revisions(&dir), 1);
 }
 
 #[tokio::test]
