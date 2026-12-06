@@ -116,13 +116,17 @@ account_dash=${account_name//_/-}
 host_name=$(hostname -s 2>/dev/null || hostname)
 # The folder that holds the repo, as a regex. The scan uses the same rule.
 local_folder_re=$(local_folder_pattern "$(pwd -P)" "$(resolved_home)")
+# The extra id and name lists live in var/, or in SKILLPATH_REDACT_DIR when it
+# is set. scripts/tests/run.sh sets it, so the tests never write the lists in
+# var/.
+lists_dir=${SKILLPATH_REDACT_DIR:-var}
 extra_ids_file=""
-if [[ -f var/redact-extra.txt ]]; then
-  extra_ids_file="var/redact-extra.txt"
+if [[ -f "${lists_dir}/redact-extra.txt" ]]; then
+  extra_ids_file="${lists_dir}/redact-extra.txt"
 fi
 extra_users_file=""
-if [[ -f var/redact-users.txt ]]; then
-  extra_users_file="var/redact-users.txt"
+if [[ -f "${lists_dir}/redact-users.txt" ]]; then
+  extra_users_file="${lists_dir}/redact-users.txt"
 fi
 
 report_date=0

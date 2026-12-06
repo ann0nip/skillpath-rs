@@ -17,8 +17,33 @@ fixture="scripts/tests/session-sample.jsonl"
 work=$(mktemp)
 out_dir=$(mktemp -d)
 mkdir -p var
-extra_file="var/redact-extra.txt"
-users_file="var/redact-users.txt"
+# The export reads its extra id and name lists from SKILLPATH_REDACT_DIR, so
+# the tests write theirs to a temp folder and never touch the developer's
+# lists in var/.
+lists_dir=$(mktemp -d)
+export SKILLPATH_REDACT_DIR="$lists_dir"
+extra_file="${lists_dir}/redact-extra.txt"
+users_file="${lists_dir}/redact-users.txt"
+# The lists in var/ are copied now and compared at the end. A missing one is
+# created as a comment line, which the export ignores, so CI checks an
+# existing file too; only those created here are removed on exit.
+dev_lists="var/redact-extra.txt var/redact-users.txt"
+dev_lists_seen=$(mktemp -d)
+dev_lists_made=""
+for list in $dev_lists; do
+  if [[ ! -e "$list" ]]; then
+    printf '%s\n' '# Made by scripts/tests/run.sh to check that the tests leave it alone. Safe to delete.' > "$list"
+    dev_lists_made="${dev_lists_made} ${list}"
+  fi
+  cp -p "$list" "${dev_lists_seen}/${list##*/}"
+done
+remove_made_lists() {
+  local list
+  for list in $dev_lists_made; do
+    rm -f "$list"
+  done
+  rm -rf "$dev_lists_seen"
+}
 clean=$(mktemp)
 clean_dir=$(mktemp -d)
 betas_input=$(mktemp)
@@ -36,7 +61,7 @@ local_home=$(mktemp -d)
 # bash 3.2 exits 0 when an unbound variable stops a script that has an EXIT
 # trap, and $? in the trap reads 0 too. Tests that stop early would then pass,
 # so the trap exits 1 unless the last line set finished=1.
-trap 'rm -f "$work" "$extra_file" "$users_file" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes" "$places"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir" "$places_dir" "$local_home"; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
+trap 'rm -f "$work" "$clean" "$betas_input" "$keyed_input" "$cut_input" "$cut_report" "$case_input" "$keyed_shapes" "$places"; rm -rf "$out_dir" "$clean_dir" "$betas_dir" "$keyed_dir" "$keyed_shapes_dir" "$places_dir" "$local_home" "$lists_dir"; remove_made_lists; [[ "${finished:-0}" == 1 ]] || exit 1' EXIT
 
 # The export is built in var/ and moved out only after every check passes. A
 # failed export must leave no temp file there either.
@@ -1115,4 +1140,14 @@ expect_redaction_hit "a home name after an underscore" "${users_prefix}_${fake}/
 expect_redaction_hit "a home name after a dot" "${home_prefix}.${fake}/y"
 expect_redaction_clean "the placeholders" "${session_head}_id ${session_head}_<id> ${users_prefix}<name> ${users_prefix}... ~/.claude/projects/<path> and -<path> alone"
 echo "session export test: temp path, session id and project folder scan ok"
+
+# Every export above read the temp lists: the extra id and the dashed name
+# were replaced. The lists in var/ must be byte for byte what they were.
+for list in $dev_lists; do
+  if ! cmp -s "$list" "${dev_lists_seen}/${list##*/}"; then
+    echo "session export test: the tests changed or removed ${list}" >&2
+    exit 1
+  fi
+done
+echo "session export test: var lists untouched"
 finished=1

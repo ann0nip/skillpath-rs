@@ -23,4 +23,6 @@ Actions run and job IDs, review and comment IDs, commit hashes and req_/msg_/too
 
 Examples that must not survive an export: `/Users/<name>`, `/home/<name>`, and `test@example.com`.
 
+The export reads both lists from `SKILLPATH_REDACT_DIR` when it is set. `scripts/tests/run.sh` sets it to a temp folder, so the tests never write the lists in `var/`.
+
 Review by eye before committing. The index of committed sessions is [INDEX.md](INDEX.md).
