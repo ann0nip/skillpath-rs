@@ -373,7 +373,7 @@ async fn a_timeout_names_the_per_call_limit() {
     let (status, page, _) = send(&app, post("/path/agent", &format!("revision_id={id}"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("<!DOCTYPE"));
-    assert!(page.contains("No answer in 1 s (2 tries)."));
+    assert!(page.contains("The model call timed out (limit 1 s, 2 tries)."));
     assert_eq!(steps_html(&page), steps);
     assert_eq!(revision_count(&dir), 1);
     assert_no_key(&page);

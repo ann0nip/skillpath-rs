@@ -94,7 +94,7 @@ Any non-empty key is enough for a local server that does not check it. For a sho
 | HTTP 401, 403, or a 400 that names an API key | No retry. Later calls stop until chaos is changed or the process restarts. Status: "LLM key rejected, running on rules" | `llm_key_rejected_falls_back`, `http_400_invalid_api_key_is_rejected` |
 | No API key, on the page | Panel uses "LLM not configured, running on rules". No proposal is stored | `no_key_explains_and_stores_nothing` |
 | Key rejected, on the page | Panel and the next page's banner. A second click does not call the provider. Chaos clears it | `a_rejected_key_stops_until_chaos_clears_it` |
-| Per-call timeout, on the page | Panel: "No answer in N s (M tries)." The rules steps stay the same | `a_timeout_names_the_per_call_limit` |
+| Per-call timeout, on the page | Panel: "The model call timed out (limit N s, M tries)." One try stays singular. The rules steps stay the same | `a_timeout_names_the_per_call_limit` |
 | HTTP 5xx, 429, or unreachable, on the page | Panel: "The provider is unavailable. Try again." | `unavailable_names_5xx_and_429`, `llm_unreachable_falls_back` |
 | HTTP 404 or another refusal (`BadStatus`) | Panel: "The provider refused the request (HTTP status). Check LLM_MODEL." | `a_refused_status_names_the_code` |
 | Breaker open, on the page | Banner and panel share "The agent is paused after repeated failures. Retry in a moment." | `an_open_breaker_shares_its_notice` |

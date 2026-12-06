@@ -42,12 +42,19 @@ pub struct Advice<T> {
 pub enum AdviceFailure {
     NotConfigured,
     KeyRejected,
-    Timeout { seconds: u64, tries: u32 },
+    Timeout {
+        limit: Option<Duration>,
+        tries: Option<u32>,
+    },
     Unreachable,
     Unavailable,
-    Refused { status: u16 },
+    Refused {
+        status: u16,
+    },
     BreakerOpen,
-    ActionTimeout { seconds: u64 },
+    ActionTimeout {
+        seconds: u64,
+    },
     BadReply,
 }
 
@@ -58,9 +65,7 @@ impl AdviceFailure {
         match self {
             Self::NotConfigured => NOTICE_NOT_CONFIGURED.to_owned(),
             Self::KeyRejected => NOTICE_KEY_REJECTED.to_owned(),
-            Self::Timeout { seconds, tries } => {
-                format!("No answer in {seconds} s ({tries} tries).")
-            }
+            Self::Timeout { limit, tries } => timeout_notice(*limit, *tries),
             Self::Unreachable | Self::Unavailable => {
                 "The provider is unavailable. Try again.".to_owned()
             }
@@ -97,8 +102,8 @@ pub struct TaskLimits {
 }
 
 struct CallBudget {
-    timeout_seconds: u64,
-    tries: u32,
+    call_timeout: Option<Duration>,
+    tries: Option<u32>,
 }
 
 /// One LLM task. `fallback` is the deterministic result, computed by the caller.
@@ -137,8 +142,8 @@ where
         validator,
         task,
         CallBudget {
-            timeout_seconds: 0,
-            tries: 1,
+            call_timeout: None,
+            tries: None,
         },
     )
     .await
@@ -163,8 +168,8 @@ where
     let fallback = task.fallback.clone();
     let seconds = limits.overall.as_secs();
     let budget = CallBudget {
-        timeout_seconds: limits.call_timeout.as_secs(),
-        tries: limits.tries,
+        call_timeout: Some(limits.call_timeout),
+        tries: Some(limits.tries),
     };
     match tokio::time::timeout(limits.overall, run_loop(llm, validator, task, budget)).await {
         Ok(advice) => advice,
@@ -226,13 +231,55 @@ fn failure_for(err: &LlmError, budget: &CallBudget) -> AdviceFailure {
         LlmError::NotConfigured => AdviceFailure::NotConfigured,
         LlmError::KeyRejected => AdviceFailure::KeyRejected,
         LlmError::Timeout => AdviceFailure::Timeout {
-            seconds: budget.timeout_seconds,
+            limit: budget.call_timeout,
             tries: budget.tries,
         },
         LlmError::Unreachable => AdviceFailure::Unreachable,
         LlmError::Unavailable { .. } => AdviceFailure::Unavailable,
         LlmError::BadStatus { status } => AdviceFailure::Refused { status: *status },
         LlmError::BreakerOpen => AdviceFailure::BreakerOpen,
+    }
+}
+
+fn timeout_notice(limit: Option<Duration>, tries: Option<u32>) -> String {
+    match (limit, tries) {
+        (Some(limit), Some(tries)) => format!(
+            "The model call timed out (limit {} s, {}).",
+            format_seconds(limit),
+            tries_phrase(tries)
+        ),
+        (Some(limit), None) => {
+            format!(
+                "The model call timed out (limit {} s).",
+                format_seconds(limit)
+            )
+        }
+        (None, Some(tries)) => format!("The model call timed out ({}).", tries_phrase(tries)),
+        (None, None) => "The model call timed out.".to_owned(),
+    }
+}
+
+/// Whole seconds stay whole. 500 ms is `0.5`, never `0`.
+fn format_seconds(limit: Duration) -> String {
+    let millis = limit.as_millis();
+    let whole = millis / 1000;
+    let frac = millis % 1000;
+    if frac == 0 {
+        whole.to_string()
+    } else {
+        let mut digits = format!("{frac:03}");
+        while digits.ends_with('0') {
+            digits.pop();
+        }
+        format!("{whole}.{digits}")
+    }
+}
+
+fn tries_phrase(tries: u32) -> String {
+    if tries == 1 {
+        "1 try".to_owned()
+    } else {
+        format!("{tries} tries")
     }
 }
 
@@ -314,7 +361,7 @@ mod tests {
     use crate::llm::{LlmError, LlmResponse, ScriptedLlm};
     use serde::Deserialize;
 
-    #[derive(Debug, Deserialize, PartialEq)]
+    #[derive(Debug, Clone, Deserialize, PartialEq)]
     struct Sample {
         id: u32,
     }
@@ -371,6 +418,29 @@ mod tests {
         assert!(advice.degraded);
         assert_eq!(advice.notice, Some(NOTICE_DEGRADED));
         assert_eq!(script.calls(), 1);
+        let text = advice.failure.expect("failure").notice();
+        assert_eq!(text, "The model call timed out.");
+        assert!(!text.contains("0 s"));
+    }
+
+    #[tokio::test]
+    async fn a_fractional_call_limit_is_not_printed_as_zero() {
+        let script = ScriptedLlm::always(Err(LlmError::Timeout));
+        let advice = run_task_within(
+            &script,
+            &Allow(4),
+            sample_task(1),
+            TaskLimits {
+                overall: Duration::from_secs(2),
+                call_timeout: Duration::from_millis(500),
+                tries: 1,
+            },
+        )
+        .await;
+        assert_eq!(
+            advice.failure.expect("failure").notice(),
+            "The model call timed out (limit 0.5 s, 1 try)."
+        );
     }
 
     #[test]
@@ -379,12 +449,43 @@ mod tests {
         assert_eq!(AdviceFailure::KeyRejected.notice(), NOTICE_KEY_REJECTED);
         assert_eq!(
             AdviceFailure::Timeout {
-                seconds: 8,
-                tries: 2
+                limit: Some(Duration::from_secs(8)),
+                tries: Some(2),
             }
             .notice(),
-            "No answer in 8 s (2 tries)."
+            "The model call timed out (limit 8 s, 2 tries)."
         );
+        assert_eq!(
+            AdviceFailure::Timeout {
+                limit: Some(Duration::from_secs(8)),
+                tries: Some(1),
+            }
+            .notice(),
+            "The model call timed out (limit 8 s, 1 try)."
+        );
+        assert_eq!(
+            AdviceFailure::Timeout {
+                limit: Some(Duration::from_millis(500)),
+                tries: Some(1),
+            }
+            .notice(),
+            "The model call timed out (limit 0.5 s, 1 try)."
+        );
+        assert_eq!(
+            AdviceFailure::Timeout {
+                limit: Some(Duration::from_millis(1500)),
+                tries: Some(2),
+            }
+            .notice(),
+            "The model call timed out (limit 1.5 s, 2 tries)."
+        );
+        let unspecified = AdviceFailure::Timeout {
+            limit: None,
+            tries: None,
+        }
+        .notice();
+        assert_eq!(unspecified, "The model call timed out.");
+        assert!(!unspecified.contains("0 s"));
         let unavailable = "The provider is unavailable. Try again.";
         assert_eq!(AdviceFailure::Unreachable.notice(), unavailable);
         assert_eq!(AdviceFailure::Unavailable.notice(), unavailable);
