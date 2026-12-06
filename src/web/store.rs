@@ -2,8 +2,10 @@
 //!
 //! Edits run one at a time behind an async mutex. Each one writes the file to
 //! a temp name in the store directory on the blocking pool and renames it
-//! before the in-memory copy changes. The `std::sync` lock only guards the swap
-//! of a shared `Arc`, so it is never held during file I/O or across an
+//! before the in-memory copy changes. The blocking task owns the mutex guard
+//! and does both the write and the swap, so an edit dropped mid-write still
+//! leaves the file and memory the same. The `std::sync` lock only guards the
+//! swap of a shared `Arc`, so it is never held during file I/O or across an
 //! `.await`.
 
 use super::error::AppError;
@@ -98,7 +100,8 @@ pub struct Store {
     dir: PathBuf,
     /// The saved state. Readers clone the `Arc`; a save swaps in a new one.
     current: Arc<RwLock<Arc<Memory>>>,
-    /// Held for a whole edit, file write included, so edits run in order.
+    /// Held for a whole edit, file write and swap included, so edits run in
+    /// order. A save moves the guard into its blocking task.
     writer: Arc<Mutex<()>>,
 }
 
@@ -158,11 +161,13 @@ impl Store {
     /// changed. `f` gets a copy because it may fail after changing part of
     /// it; a failed edit or a failed write leaves the saved state as it was.
     /// Edits queue on the writer, so each one starts from the last save.
+    /// The write and the swap run together on the blocking pool, holding the
+    /// writer, so dropping the edit mid-write cannot split them.
     pub(super) async fn edit<T>(
         &self,
         f: impl FnOnce(&mut Memory) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let _writing = self.writer.lock().await;
+        let writing = Arc::clone(&self.writer).lock_owned().await;
         let current = self.current()?;
         let mut next = Memory::clone(&current);
         let value = f(&mut next)?;
@@ -171,11 +176,14 @@ impl Store {
         }
         if next != *current {
             let bytes = encode(&next)?;
-            let dir = self.dir.clone();
-            tokio::task::spawn_blocking(move || write_atomic(&dir, &bytes))
-                .await
-                .map_err(join_failure)??;
-            self.install(next)?;
+            let store = self.clone();
+            tokio::task::spawn_blocking(move || {
+                let _writing = writing;
+                write_atomic(&store.dir, &bytes)?;
+                store.install(next)
+            })
+            .await
+            .map_err(join_failure)??;
         }
         Ok(value)
     }
@@ -471,5 +479,61 @@ mod tests {
             .map(|profile| profile.availability.minutes_per_day);
         assert_eq!(minutes, Some(60 + 16));
         assert_eq!(store.snapshot().expect("snap"), saved);
+    }
+
+    #[test]
+    fn a_dropped_edit_leaves_memory_and_the_file_the_same() {
+        use std::future::Future;
+        use std::sync::mpsc;
+        use std::task::Poll;
+
+        // One blocking thread runs its tasks in order. Holding it keeps the
+        // edit's write queued until the edit has been dropped.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .expect("runtime");
+        let dir = fresh();
+        let store = Store::open(&dir).expect("open");
+        let catalog = Catalog::from_embedded().expect("catalog");
+        let clock = FixedClock::on(NaiveDate::from_ymd_opt(2026, 12, 7).expect("date"));
+        store
+            .seed_demo(&catalog, NonZeroU16::new(20).expect("block"), &clock)
+            .expect("seed");
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let blocker = runtime.spawn_blocking(move || {
+            started_tx.send(()).expect("started");
+            release_rx.recv().expect("release");
+        });
+        started_rx.recv().expect("blocker running");
+
+        runtime.block_on(async {
+            let mut edit = Box::pin(store.edit(|memory| {
+                let profile = memory.profile.as_mut().ok_or(AppError::Store)?;
+                profile.availability.minutes_per_day += 1;
+                Ok(())
+            }));
+            let first = std::future::poll_fn(|cx| Poll::Ready(edit.as_mut().poll(cx))).await;
+            assert!(first.is_pending(), "the write should wait for the thread");
+        });
+
+        release_tx.send(()).expect("release");
+        runtime.block_on(async {
+            blocker.await.expect("blocker");
+            tokio::task::spawn_blocking(|| ())
+                .await
+                .expect("queued write finished");
+        });
+
+        let saved = Store::open(&dir).expect("reload").snapshot().expect("snap");
+        let minutes = saved
+            .profile
+            .as_ref()
+            .map(|profile| profile.availability.minutes_per_day);
+        assert_eq!(minutes, Some(61));
+        assert_eq!(store.snapshot().expect("snap"), saved);
+        assert!(store.writer.try_lock().is_ok(), "the writer is free again");
     }
 }
