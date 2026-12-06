@@ -1,12 +1,12 @@
-<section class="diff" id="diff">
-  <h2>What changed</h2>
-  <p>{{ summary }}</p>
+<section class="diff" id="diff" aria-labelledby="diff-title">
+  <h2 id="diff-title">What changed</h2>
+  <p class="diff-summary">{{ summary }}</p>
   {% if lines.len() == 0 %}
     <p>No step changes.</p>
   {% else %}
-    <ul>
+    <ul class="diff-list">
       {% for line in lines %}
-        <li>{{ line }}</li>
+        <li class="{% if line.starts_with("Added") %}is-added{% else if line.starts_with("Removed") %}is-removed{% else if line.contains(" moved ") %}is-moved{% else %}is-changed{% endif %}">{{ line }}</li>
       {% endfor %}
     </ul>
   {% endif %}
