@@ -10,9 +10,11 @@ use crate::domain::{
     Origin, Plan, PlanRevision, Profile, SkillId, SkillMeta, Strength,
 };
 use crate::llm::{
-    run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task, TaskLimits,
+    clip, run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task,
+    TaskLimits,
 };
 use serde::Deserialize;
+use std::fmt::Write;
 use std::sync::Arc;
 
 const LIST_CAP: usize = 12;
@@ -218,14 +220,15 @@ fn user_text(catalog: &Catalog, profile: &Profile, plan: &Plan) -> String {
             .years
             .map(|years| format!(", {years} years"))
             .unwrap_or_default();
-        text.push_str(&format!(
-            "- {} {name}, {}{years}\n",
+        let _ = writeln!(
+            text,
+            "- {} {name}, {}{years}",
             skill.skill_id.get(),
             level_name(skill.level)
-        ));
+        );
     }
     if extra_skills > 0 {
-        text.push_str(&format!("- and {extra_skills} more\n"));
+        let _ = writeln!(text, "- and {extra_skills} more");
     }
     text.push_str("\nAdjustable steps:\n");
     let mut shown = 0usize;
@@ -240,17 +243,18 @@ fn user_text(catalog: &Catalog, profile: &Profile, plan: &Plan) -> String {
         }
         shown += 1;
         let name = catalog.skill_name(step.skill_id).unwrap_or("unknown skill");
-        text.push_str(&format!(
-            "- {} {name}, {}, {} min. {note}\n",
+        let _ = writeln!(
+            text,
+            "- {} {name}, {}, {} min. {note}",
             step.skill_id.get(),
             step.action,
             step.minutes
-        ));
+        );
     }
     if shown == 0 {
         text.push_str("- none\n");
     } else if hidden > 0 {
-        text.push_str(&format!("- and {hidden} more\n"));
+        let _ = writeln!(text, "- and {hidden} more");
     }
     text
 }
@@ -295,7 +299,7 @@ fn transfer_note(
             Strength::Full => "full",
             Strength::Partial => "partial",
         };
-        let why = clip(&transfer.why, NOTE_CAP);
+        let why = clip(&transfer.why, NOTE_CAP).trim();
         notes.push(format!(
             "transfer from {} {name} ({strength}): {why}",
             transfer.from.get()
@@ -354,15 +358,6 @@ fn level_name(level: Level) -> &'static str {
         Level::Working => "working",
         Level::Fluent => "fluent",
     }
-}
-
-fn clip(text: &str, max_chars: usize) -> &str {
-    let end = text
-        .char_indices()
-        .nth(max_chars)
-        .map(|(index, _)| index)
-        .unwrap_or(text.len());
-    text[..end].trim()
 }
 
 #[cfg(test)]

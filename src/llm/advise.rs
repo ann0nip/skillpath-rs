@@ -387,13 +387,11 @@ fn repair_user(original_user: &str, previous: &str, problems: &[RepairIssue]) ->
     text
 }
 
-fn clip(text: &str, max_chars: usize) -> &str {
-    let end = text
-        .char_indices()
+/// The first `max_chars` characters of `text`, cut on a char boundary.
+pub(crate) fn clip(text: &str, max_chars: usize) -> &str {
+    text.char_indices()
         .nth(max_chars)
-        .map(|(index, _)| index)
-        .unwrap_or(text.len());
-    &text[..end]
+        .map_or(text, |(end, _)| &text[..end])
 }
 
 #[cfg(test)]

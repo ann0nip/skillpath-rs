@@ -886,7 +886,7 @@ fn demo_controls(state: &AppState) -> Option<DemoControls> {
     .into_iter()
     .map(|value| DemoMode {
         value,
-        selected: if ChaosMode::from_name(value) == Some(current) {
+        selected: if value.parse::<ChaosMode>() == Ok(current) {
             " selected"
         } else {
             ""

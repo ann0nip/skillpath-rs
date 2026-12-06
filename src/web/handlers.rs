@@ -278,7 +278,7 @@ async fn set_chaos(
         Ok(form) => form,
         Err(err) => return view::fail(&state, err),
     };
-    let Some(mode) = ChaosMode::from_name(&form.mode) else {
+    let Ok(mode) = form.mode.parse::<ChaosMode>() else {
         return view::fail(&state, AppError::Form("Unknown chaos mode."));
     };
     state.llm.set_chaos(mode);
