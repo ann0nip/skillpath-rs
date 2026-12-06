@@ -1,0 +1,13 @@
+<label>Minutes a day
+  <input name="minutes_per_day" type="number" min="1" max="65535" required value="{{ minutes }}">
+</label>
+<label>Days a week
+  <select name="days_per_week">
+    {% for day in days %}
+      <option value="{{ day.value }}" {% if day.selected %}selected{% endif %}>{{ day.label }}</option>
+    {% endfor %}
+  </select>
+</label>
+<label>Target date (optional)
+  <input name="target_date" type="date" value="{{ target_date }}">
+</label>

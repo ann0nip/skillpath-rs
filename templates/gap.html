@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block content %}
+<h1>Gap</h1>
+{% if !has_profile %}
+  <p>Save a profile first.</p>
+{% else %}
+  <p>Still to cover for {{ goal_name }}.</p>
+  {% if rows.len() == 0 %}
+    <p>Nothing is missing for this goal.</p>
+  {% else %}
+    <ul>
+      {% for row in rows %}
+        <li class="gap-skill">{{ row.name }} — {{ row.detail }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  <p><a href="/profile">Edit skills</a></p>
+{% endif %}
+{% endblock %}

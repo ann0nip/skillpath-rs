@@ -1,0 +1,36 @@
+{% extends "layout.html" %}
+{% block content %}
+<h1>Path</h1>
+{% if !has_plan %}
+  <p>Build a path from the home page first.</p>
+{% else %}
+  {{ totals|safe }}
+  <p>Remaining: {{ remaining }} min · Finishes {{ eta }}</p>
+  {% if show_target %}
+    <p>Target date: {{ target_date }}. It is kept with the profile and does not move the schedule.</p>
+  {% endif %}
+  <p class="hint">Study blocks are at most {{ block_minutes }} minutes.</p>
+  {% if show_diff %}{{ diff|safe }}{% endif %}
+  <ol>
+    {% for step in steps %}
+      <li class="step" data-skill="{{ step.id }}" data-action="{{ step.action }}" data-minutes="{{ step.minutes }}">
+        <h2>{{ step.name }}</h2>
+        {% if step.kept %}
+          <p class="kept">from your previous goal</p>
+        {% endif %}
+        <p>{{ step.action_label }} · {{ step.minutes }} min</p>
+        <p>{{ step.reason }}</p>
+        <ul>
+          {% for block in step.blocks %}
+            <li>{{ block.label }} · {{ block.minutes }} min{% if block.done %} · done{% endif %}</li>
+          {% endfor %}
+        </ul>
+      </li>
+    {% endfor %}
+  </ol>
+  <form method="post" action="/plan/update">
+    <input type="hidden" name="revision_id" value="{{ revision_id }}">
+    <button type="submit">Update my path</button>
+  </form>
+{% endif %}
+{% endblock %}

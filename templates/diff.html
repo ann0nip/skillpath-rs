@@ -1,0 +1,13 @@
+<section class="diff" id="diff">
+  <h2>What changed</h2>
+  <p>{{ summary }}</p>
+  {% if lines.len() == 0 %}
+    <p>No step changes.</p>
+  {% else %}
+    <ul>
+      {% for line in lines %}
+        <li>{{ line }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</section>

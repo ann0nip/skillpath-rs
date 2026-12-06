@@ -67,6 +67,14 @@ impl Catalog {
         self.skills.len()
     }
 
+    /// Every skill, in id order. The manual profile picker lists these.
+    pub fn skills(&self) -> Vec<(SkillId, &str)> {
+        self.skills
+            .iter()
+            .map(|(id, skill)| (*id, skill.name.as_str()))
+            .collect()
+    }
+
     pub fn contains(&self, id: SkillId) -> bool {
         self.skills.contains_key(&id)
     }
@@ -436,6 +444,11 @@ mod tests {
     fn embedded_catalog_validates() {
         let catalog = Catalog::from_embedded().expect("embedded catalog should validate");
         assert_eq!(catalog.skill_count(), 114);
+        assert_eq!(catalog.skills().len(), catalog.skill_count());
+        assert!(catalog
+            .skills()
+            .iter()
+            .any(|(id, name)| id.get() == 26 && *name == "TypeScript"));
         assert_eq!(catalog.goals().len(), 4);
         assert_eq!(catalog.goals()[0].id, "rust-backend");
         assert_eq!(

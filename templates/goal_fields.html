@@ -1,0 +1,7 @@
+<label>Goal
+  <select name="goal_id">
+    {% for goal in goals %}
+      <option value="{{ goal.id }}" {% if goal.selected %}selected{% endif %}>{{ goal.name }}</option>
+    {% endfor %}
+  </select>
+</label>

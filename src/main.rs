@@ -1,26 +1,13 @@
 #![warn(clippy::unwrap_used, clippy::expect_used)]
 
 use anyhow::Context;
-use axum::{routing::get, Json, Router};
-use learning_path_service::config::{Config, LLM_API_KEY};
-use learning_path_service::domain::Catalog;
-use serde_json::{json, Value};
+use learning_path_service::config::{Config, Seed, LLM_API_KEY};
+use learning_path_service::domain::{Catalog, SystemClock};
+use learning_path_service::web::{router, AppState, Store};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-const ADDR: &str = "0.0.0.0:3000";
-
-#[derive(Clone)]
-struct AppState {
-    #[allow(dead_code)] // The UI reads the catalog when the pages land.
-    catalog: Arc<Catalog>,
-}
-
-async fn health() -> Json<Value> {
-    Json(json!({
-        "status": "healthy",
-        "service": "learning_path_service"
-    }))
-}
+const ADDR: &str = "127.0.0.1:3000";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -33,29 +20,35 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("LLM not configured ({LLM_API_KEY} is not set), running on rules");
     }
 
-    // Embedded skills, metadata, and goals. A bad catalog stops startup
-    // with a message that names the rule, not a file path.
     let catalog = Catalog::from_embedded().context("the skill catalog is invalid")?;
     tracing::info!(
         skills = catalog.skill_count(),
         goals = catalog.goals().len(),
         "validated the skill catalog"
     );
+    let catalog = Arc::new(catalog);
+    let clock = Arc::new(SystemClock);
+    let store = Store::open(PathBuf::from("var")).context("could not open stored state")?;
 
-    let state = AppState {
-        catalog: Arc::new(catalog),
-    };
-
-    let app = Router::new()
-        .route("/health", get(health))
-        .with_state(state);
-
+    // Bind first. A busy port must not replace the saved profile.
     let listener = tokio::net::TcpListener::bind(ADDR)
         .await
         .with_context(|| format!("failed to bind to {ADDR}"))?;
+    if config.seed == Seed::Demo {
+        store
+            .seed_demo(catalog.as_ref(), config.block_minutes, clock.as_ref())
+            .context("could not seed the demo")?;
+        tracing::info!("seeded the demo profile and an initial plan");
+    }
 
-    tracing::info!("Server listening on {}", ADDR);
+    let app = router(AppState {
+        config,
+        catalog,
+        clock,
+        store,
+    });
 
+    tracing::info!("Server listening on {ADDR}");
     axum::serve(listener, app).await.context("server failed")?;
     Ok(())
 }

@@ -6,7 +6,7 @@ Learning path service for the Proxify Agentic Engineering Hackathon "Go beyond y
 
 **Stack:** Rust (all 5 core capabilities MUST be implemented in idiomatic Rust)
 
-**Current status:** The domain core is in `src/domain` (`Catalog`, gap, plan, revisions). `main` loads that catalog and serves `/health`. The LLM advisor is in `src/llm/` (client, decorators, parser, and the agent loop) and is not wired into the pages yet. The rules-only UI is a later batch.
+**Current status:** The domain core is in `src/domain` (`Catalog`, gap, plan, revisions). The rules-only UI is in `src/web` (profile, gap, path, and today). The LLM advisor is in `src/llm/` (client, decorators, parser, and the agent loop) and is not wired into the pages yet.
 
 Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
 
@@ -19,7 +19,7 @@ Shell scripts must stay compatible with macOS `/bin/bash` 3.2: no associative ar
 - **Language:** Rust only for core capabilities. Idiomatic Rust: `Result` and `thiserror` for domain errors. `anyhow` only in `main`. No `unwrap` or `expect` outside tests and startup validation. Follow clippy lints.
 - **Style:** Run `cargo fmt` before every commit. All code must pass `cargo clippy --all-targets -- -D warnings`.
 - **Testing:** Unit tests in module files. Integration tests in `tests/`. All tests must pass: `cargo test`.
-- **Dependencies:** Keep minimal. Current: axum 0.8, serde, serde_json, tokio, thiserror 2, tracing, tracing-subscriber, chrono, async-trait, reqwest 0.12 (rustls), fastrand, and anyhow (in `main` only). Steps A and B add none; if one is needed, explain why under `## Pushback` in the PR before adding it.
+- **Dependencies:** Keep minimal. Current: axum 0.8, serde, serde_json, tokio, thiserror 2, tracing, tracing-subscriber, chrono, async-trait, reqwest 0.12 (rustls), fastrand, askama 0.14, and anyhow (in `main` only). Dev-dependency: tower 0.5 (`util`), so the UI tests can call the router with `oneshot`. Steps A and B add none; if one is needed, explain why under `## Pushback` in the PR before adding it.
 
 ## Git Identity (MANDATORY)
 
@@ -96,6 +96,7 @@ No absolute paths, emails, hostnames, account IDs, session IDs or tokens in any 
 ## Architecture Notes
 
 - `src/domain/`: `Catalog` from the embedded JSON, gap analysis, planning, revisions, and diff
+- `src/web/`: profile, gap, path, and today
 - `src/llm/`: OpenAI-compatible client, Timeout, Retry, Breaker, Chaos, a tolerant parser, and the agent loop
 - No `PathPlanner` trait. Deterministic core (`gap`, `plan`, `blocks`, `PlanRevision`, one semantic `diff`) and the `Llm` advisor (Timeout/Retry/Breaker/Chaos, deterministic fallback) are specified in `docs/design/DESIGN_v2.md` §4, §6, and §7. `docs/design/DESIGN_v2.1.md` wins where it conflicts.
 

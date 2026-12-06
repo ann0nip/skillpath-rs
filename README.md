@@ -10,9 +10,11 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 - ✅ Cargo crate skeleton with axum server
 - ✅ Health endpoint
 
-**Domain core:** `main` loads a `Catalog` from the embedded JSON. Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. No pages yet. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
+**Domain core:** `main` loads a `Catalog` from the embedded JSON. Gap analysis, the learning path, and re-planning are pure functions in `src/domain`. A missed day pushes the ETA. Changing the goal re-plans and keeps completed steps.
 
-**Next:** The rules-only UI, then the LLM advisor.
+**Rules-only UI:** Profile, gap, learning path, and today. Saving a skill updates the gap and leaves the plan until you update it. No LLM calls.
+
+**Next:** wiring the LLM advisor into the pages.
 
 ## Stack Choice
 
@@ -29,11 +31,14 @@ A learning path service built for the Proxify Agentic Engineering Hackathon (cha
 ## Running Locally
 
 ```bash
-# Run the server
+# Rules only. Loads var/ when it already exists.
 cargo run
 
-# Server starts on http://localhost:3000
+# TypeScript-developer preset, goal rust-backend, Today on /
+SKILLPATH_SEED=demo cargo run
 ```
+
+The server listens on `http://127.0.0.1:3000`. Leave `LLM_API_KEY` unset: the banner says "LLM not configured, running on rules", and profile, gap, path, and today still work.
 
 ## Configuration
 
@@ -54,6 +59,7 @@ The LLM stack lives in `src/llm/`. The pages do not call it yet. With no key, no
 | `LLM_BREAKER_COOLDOWN_S` | `30` | Seconds the breaker stays open. The next call is one trial. |
 | `LLM_CHAOS` | `ok` | Initial fault injection: `ok`, `timeout`, `error`, `garbage`, `bad_ids`, `slow` or `unauthorized`. There is no runtime toggle yet, so the chaos mode and a rejected key both last until the process restarts. The Step D toggle will change the mode, close the breaker and clear a rejected key. |
 | `SKILLPATH_BLOCK_MINUTES` | `20` | The longest study block, in minutes. A longer step is split into parts. |
+| `SKILLPATH_SEED` | none | `demo` replaces saved state with the TypeScript-developer profile, goal `rust-backend`, and a plan that starts today, so `/` opens on Today. Any other value stops startup. Unset loads `var/`. |
 
 ## LLM failure tests
 
@@ -85,7 +91,7 @@ cargo test
 ### Health Check
 
 ```bash
-curl http://localhost:3000/health
+curl http://127.0.0.1:3000/health
 ```
 
 **Response:**
@@ -109,7 +115,10 @@ curl http://localhost:3000/health
 │   ├── lib.rs           # Library root
 │   ├── config.rs        # Environment variables, read once at startup
 │   ├── domain/          # Catalog, gap, plan, revisions, and semantic diff
+│   ├── web/             # Pages, handlers, and JSON storage
 │   └── llm/             # LLM advisor: client, decorators, parser, agent loop
+├── templates/           # Askama pages
+├── assets/              # Vendored htmx
 ├── docs/                # Challenge docs from starter kit
 ├── .worklog/            # Decision log (judged artifact)
 └── AGENTS.md            # Agent instructions

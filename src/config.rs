@@ -16,6 +16,7 @@ pub const LLM_BREAKER_THRESHOLD: &str = "LLM_BREAKER_THRESHOLD";
 pub const LLM_BREAKER_COOLDOWN_S: &str = "LLM_BREAKER_COOLDOWN_S";
 pub const LLM_CHAOS: &str = "LLM_CHAOS";
 pub const SKILLPATH_BLOCK_MINUTES: &str = "SKILLPATH_BLOCK_MINUTES";
+pub const SKILLPATH_SEED: &str = "SKILLPATH_SEED";
 
 pub const DEFAULT_BASE_URL: &str = "https://api.x.ai/v1";
 /// A dated xAI release, so the model does not change under the app.
@@ -42,11 +43,21 @@ pub enum ConfigError {
     },
 }
 
+/// What to do with saved state at startup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seed {
+    /// Load the directory the store was given.
+    Load,
+    /// Replace saved state with the TypeScript-developer demo.
+    Demo,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub llm: LlmConfig,
     /// The longest study block. A longer step is split into parts.
     pub block_minutes: NonZeroU16,
+    pub seed: Seed,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +187,7 @@ impl Config {
                 .filter(|value| !value.is_empty())
         };
 
+        // Every variable is read before any value is rejected.
         let api_key_raw = get(LLM_API_KEY);
         let base_url_raw = get(LLM_BASE_URL);
         let model_raw = get(LLM_MODEL);
@@ -187,6 +199,7 @@ impl Config {
         let threshold_raw = get(LLM_BREAKER_THRESHOLD);
         let cooldown_raw = get(LLM_BREAKER_COOLDOWN_S);
         let chaos_raw = get(LLM_CHAOS);
+        let seed_raw = get(SKILLPATH_SEED);
 
         let api_key = api_key_raw.map(ApiKey);
 
@@ -294,6 +307,12 @@ impl Config {
             },
         };
 
+        let seed = match seed_raw {
+            None => Seed::Load,
+            Some(value) if value == "demo" => Seed::Demo,
+            Some(value) => return Err(invalid(SKILLPATH_SEED, value, "unset or demo")),
+        };
+
         Ok(Self {
             llm: LlmConfig {
                 api_key,
@@ -308,6 +327,7 @@ impl Config {
                 chaos,
             },
             block_minutes,
+            seed,
         })
     }
 }
@@ -351,6 +371,13 @@ mod tests {
         );
         assert_eq!(config.llm.chaos, ChaosMode::Ok);
         assert_eq!(config.block_minutes.get(), 20);
+        assert_eq!(config.seed, Seed::Load);
+    }
+
+    #[test]
+    fn demo_seed_is_trimmed() {
+        let config = config_from(&[(SKILLPATH_SEED, " demo ")]).unwrap();
+        assert_eq!(config.seed, Seed::Demo);
     }
 
     #[test]
@@ -457,6 +484,7 @@ mod tests {
             LLM_BREAKER_THRESHOLD,
             LLM_BREAKER_COOLDOWN_S,
             LLM_CHAOS,
+            SKILLPATH_SEED,
         ] {
             assert!(read.contains(&name.to_owned()), "{name} was not read");
         }
@@ -473,6 +501,8 @@ mod tests {
             (LLM_JSON_MODE, "json"),
             (SKILLPATH_BLOCK_MINUTES, "0"),
             (SKILLPATH_BLOCK_MINUTES, "-5"),
+            (SKILLPATH_SEED, "Demo"),
+            (SKILLPATH_SEED, "yes"),
             (LLM_RETRIES, "-1"),
             (LLM_RETRIES, "1.5"),
             (LLM_RETRIES, "6"),

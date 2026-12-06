@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ chrome.title }} · SkillPath</title>
+  <script src="/assets/htmx-2.0.11.min.js"></script>
+  <script>
+    htmx.config.responseHandling = [
+      {code:"204", swap:false},
+      {code:"422", swap:true},
+      {code:"[23]..", swap:true},
+      {code:"[45]..", swap:false, error:true}
+    ];
+  </script>
+  <style>
+    :root {
+      --paper: #f3ecdf;
+      --ink: #241c16;
+      --muted: #6b5c4e;
+      --copper: #8d4a32;
+      --pine: #1f5c4d;
+      --card: #fffaf3;
+      --line: #e4d7c6;
+      --banner: #f6e3c4;
+      --banner-ink: #5a3a10;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 17px/1.5 ui-sans-serif, "Segoe UI", sans-serif;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem 1.5rem;
+      align-items: baseline;
+      justify-content: space-between;
+      max-width: 52rem;
+      margin: 0 auto;
+      padding: 1.25rem 1.25rem 0;
+    }
+    .brand {
+      font-family: Georgia, "Iowan Old Style", Palatino, serif;
+      font-size: 1.35rem;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    nav { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; }
+    nav a { color: var(--pine); text-decoration: none; }
+    nav a:hover { text-decoration: underline; }
+    main { max-width: 52rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem; }
+    h1, h2, h3 {
+      font-family: Georgia, "Iowan Old Style", Palatino, serif;
+      font-weight: 600;
+      line-height: 1.2;
+      margin: 0 0 0.6rem;
+    }
+    h1 { font-size: 2rem; }
+    p { margin: 0.4rem 0 0.8rem; }
+    .banner, .notice, .error {
+      max-width: 52rem;
+      margin: 1rem auto 0;
+      padding: 0.7rem 1rem;
+      border-radius: 0.6rem;
+    }
+    .banner { background: var(--banner); color: var(--banner-ink); }
+    main .notice, main .error { margin: 0 0 1rem; }
+    .notice { background: #e7f0ec; color: var(--pine); }
+    .error { background: #f8e4df; color: #6e2a22; }
+    form { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; margin: 0.6rem 0 1.2rem; }
+    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.92rem; color: var(--muted); }
+    input, select {
+      font: inherit;
+      color: var(--ink);
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 0.45rem;
+      padding: 0.4rem 0.55rem;
+      min-width: 8rem;
+    }
+    button {
+      font: inherit;
+      background: var(--pine);
+      color: white;
+      border: 0;
+      border-radius: 999px;
+      padding: 0.45rem 0.95rem;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+    .card, .step, .today-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 0.8rem;
+      padding: 0.9rem 1rem;
+      margin: 0 0 0.8rem;
+    }
+    .today-card h2 { font-size: 1.6rem; }
+    .kicker { color: var(--copper); letter-spacing: 0.04em; text-transform: uppercase; font-size: 0.78rem; }
+    .totals { font-size: 1.05rem; }
+    .kept { color: var(--copper); font-style: italic; }
+    .diff { border-left: 3px solid var(--copper); padding-left: 0.9rem; margin: 0 0 1.2rem; }
+    ul, ol { margin: 0.3rem 0 1rem; padding-left: 1.2rem; }
+    .profile-skill, .gap-skill, .step { list-style: none; }
+    .profile-skill { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; align-items: center; margin: 0 0 0.45rem; }
+    .profile-skill form { margin: 0; }
+    .hint { color: var(--muted); }
+    a { color: var(--pine); }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">SkillPath</a>
+    <nav>
+      <a href="/">Home</a>
+      <a href="/profile">Profile</a>
+      <a href="/gap">Gap</a>
+      <a href="/path">Path</a>
+      <a href="/progress">Progress</a>
+    </nav>
+  </header>
+  {% if let Some(text) = chrome.banner %}
+    <p class="banner" role="status">{{ text }}</p>
+  {% endif %}
+  <main>
+    {% if let Some(text) = chrome.notice %}
+      <p class="notice" role="status">{{ text }}</p>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
