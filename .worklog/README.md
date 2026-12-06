@@ -80,7 +80,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Server-rendered askama + htmx UI. This supersedes the interface part of D2. JSON files remain the storage format.
 - **Why:** One Rust process renders the pages and the partial updates. No second codebase, and degraded mode can show badges in the same UI.
 - **Agent's role:** The design reviews picked this interface. The agent records the decision; the pages are not part of this change.
-- **Commits:** `4786f6c`, `2ffeb22`, `738286e`, `15dd207`, `32d4861`, `f6d8370`, `d9c53a3`, `b25b4ec`, `95ca158`, `91a506a`, `6c804ab`, `866479f`, `6630383`
+- **Commits:** `4786f6c`, `2ffeb22`, `738286e`, `15dd207`, `32d4861`, `f6d8370`, `d9c53a3`, `b25b4ec`, `95ca158`, `91a506a`, `6c804ab`, `866479f`, `6630383`, `a0e0a73`
 - **Looking back:** Too early to assess. The UI is not built yet.
 
 ---
