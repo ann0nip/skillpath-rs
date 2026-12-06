@@ -108,8 +108,6 @@ impl fmt::Display for RevisionId {
 pub enum RevisionSource {
     Initial,
     Replan,
-    Argue,
-    Recovery,
     UserEdit,
     /// A learner applied a coach proposal. Older files never contain this.
     Agent,

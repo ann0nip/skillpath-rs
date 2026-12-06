@@ -193,8 +193,8 @@ impl BreakerState {
                 }
             }
             // Only a 429 keeps a closed streak (5xx, 429, 5xx is two failures).
-            // Any other non-transport error, including 400, 404, an unparseable
-            // 200, and a rejected key, clears it. A half-open trial that is not
+            // Any other non-transport error, including 400, 404, a 2xx with no
+            // completion, and a rejected key, clears it. A half-open trial that is not
             // a transport failure reached the provider, so the breaker closes.
             Err(err) => {
                 let keep_closed_streak = matches!(err, LlmError::Unavailable { status: 429 })
@@ -560,7 +560,7 @@ mod tests {
         for err in [
             LlmError::BadStatus { status: 400 },
             LlmError::BadStatus { status: 404 },
-            LlmError::BadStatus { status: 200 },
+            LlmError::NoCompletion,
             LlmError::KeyRejected,
         ] {
             let script = ScriptedLlm::steps(vec![

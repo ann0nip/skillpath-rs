@@ -14,6 +14,7 @@ mod parse;
 mod stack;
 mod types;
 
+pub(crate) use advise::clip;
 pub use advise::{
     run_task, run_task_within, Advice, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue,
     Task, TaskLimits, NOTICE_BREAKER_OPEN, NOTICE_DEGRADED, NOTICE_KEY_REJECTED,

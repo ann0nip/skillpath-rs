@@ -3,16 +3,17 @@
 
 use super::banner::STALE_NOTICE;
 use super::error::AppError;
-use super::store::Memory;
 use super::AppState;
 use crate::domain::{
     apply_adjustments, check_adjustments, Action, Adjustment, AdjustmentProblem, Catalog, Level,
-    Origin, Plan, PlanRevision, Profile, SkillId, SkillMeta, Strength,
+    Origin, Plan, Profile, SkillId, SkillMeta, Strength,
 };
 use crate::llm::{
-    run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task, TaskLimits,
+    clip, run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task,
+    TaskLimits,
 };
 use serde::Deserialize;
+use std::fmt::Write;
 use std::sync::Arc;
 
 const LIST_CAP: usize = 12;
@@ -78,17 +79,17 @@ impl ProposalValidator<AgentReply> for CoachCheck {
 }
 
 pub(super) async fn review(state: &AppState, revision_id: u64) -> Result<CoachOutcome, AppError> {
-    let snap = state.store.snapshot()?;
-    let Some(latest) = snap.latest().cloned() else {
+    let snap = state.store.current()?;
+    let Some(latest) = snap.latest() else {
         return Ok(stale());
     };
     if latest.id.0 != revision_id {
         return Ok(stale());
     }
-    let Some(profile) = snap.profile.clone() else {
+    let Some(profile) = snap.profile.as_ref() else {
         return Err(AppError::Form("Save a profile first."));
     };
-    let task = coach_task(&state.catalog, &profile, &latest.plan);
+    let task = coach_task(&state.catalog, profile, &latest.plan);
     let limits = TaskLimits {
         overall: state.config.llm.action_timeout,
         call_timeout: state.config.llm.timeout,
@@ -112,7 +113,7 @@ pub(super) async fn review(state: &AppState, revision_id: u64) -> Result<CoachOu
             message: Some(message),
         });
     }
-    match adjustments_from(&state.catalog, &profile, &latest.plan, &advice.value) {
+    match adjustments_from(&state.catalog, profile, &latest.plan, &advice.value) {
         Ok(adjustments) if adjustments.is_empty() => {
             state.store_proposal(None)?;
             Ok(CoachOutcome {
@@ -135,46 +136,52 @@ pub(super) async fn review(state: &AppState, revision_id: u64) -> Result<CoachOu
     }
 }
 
-pub(super) fn apply_proposal(state: &AppState, revision_id: u64) -> Result<AgentApply, AppError> {
+pub(super) async fn apply_proposal(
+    state: &AppState,
+    revision_id: u64,
+) -> Result<AgentApply, AppError> {
     let stored = state.stored_proposal()?;
     let catalog = Arc::clone(&state.catalog);
     let block = state.config.block_minutes;
     let clock = Arc::clone(&state.clock);
-    let outcome = state.store.edit(|memory| {
-        let Some(latest) = tip(memory) else {
-            return Ok(AgentApply::Stale);
-        };
-        if latest.id.0 != revision_id {
-            return Ok(AgentApply::Stale);
-        }
-        let Some(proposal) = stored.clone() else {
-            return Ok(AgentApply::Stale);
-        };
-        if proposal.revision_id != latest.id.0 || proposal.adjustments.is_empty() {
-            return Ok(AgentApply::Stale);
-        }
-        let profile = memory
-            .profile
-            .clone()
-            .ok_or(AppError::Form("Save a profile first."))?;
-        if check_adjustments(&latest.plan, &profile, &catalog, &proposal.adjustments).is_err() {
-            return Ok(AgentApply::Rejected);
-        }
-        let revision = apply_adjustments(
-            &latest,
-            &profile,
-            &proposal.adjustments,
-            &catalog,
-            block,
-            clock.as_ref(),
-        )?;
-        memory
-            .log
-            .as_mut()
-            .ok_or(AppError::Store)?
-            .record(revision)?;
-        Ok(AgentApply::Applied)
-    })?;
+    let outcome = state
+        .store
+        .edit(|memory| {
+            let Some(latest) = memory.latest() else {
+                return Ok(AgentApply::Stale);
+            };
+            if latest.id.0 != revision_id {
+                return Ok(AgentApply::Stale);
+            }
+            let Some(proposal) = stored.clone() else {
+                return Ok(AgentApply::Stale);
+            };
+            if proposal.revision_id != latest.id.0 || proposal.adjustments.is_empty() {
+                return Ok(AgentApply::Stale);
+            }
+            let profile = memory
+                .profile
+                .clone()
+                .ok_or(AppError::Form("Save a profile first."))?;
+            if check_adjustments(&latest.plan, &profile, &catalog, &proposal.adjustments).is_err() {
+                return Ok(AgentApply::Rejected);
+            }
+            let revision = apply_adjustments(
+                latest,
+                &profile,
+                &proposal.adjustments,
+                &catalog,
+                block,
+                clock.as_ref(),
+            )?;
+            memory
+                .log
+                .as_mut()
+                .ok_or(AppError::Store)?
+                .record(revision)?;
+            Ok(AgentApply::Applied)
+        })
+        .await?;
     if !matches!(outcome, AgentApply::Stale) {
         state.store_proposal(None)?;
     }
@@ -185,10 +192,6 @@ fn stale() -> CoachOutcome {
     CoachOutcome {
         message: Some(STALE_NOTICE.to_owned()),
     }
-}
-
-fn tip(memory: &Memory) -> Option<PlanRevision> {
-    memory.log.as_ref()?.latest().cloned()
 }
 
 fn coach_task(catalog: &Catalog, profile: &Profile, plan: &Plan) -> Task<AgentReply> {
@@ -212,14 +215,15 @@ fn user_text(catalog: &Catalog, profile: &Profile, plan: &Plan) -> String {
             .years
             .map(|years| format!(", {years} years"))
             .unwrap_or_default();
-        text.push_str(&format!(
-            "- {} {name}, {}{years}\n",
+        let _ = writeln!(
+            text,
+            "- {} {name}, {}{years}",
             skill.skill_id.get(),
             level_name(skill.level)
-        ));
+        );
     }
     if extra_skills > 0 {
-        text.push_str(&format!("- and {extra_skills} more\n"));
+        let _ = writeln!(text, "- and {extra_skills} more");
     }
     text.push_str("\nAdjustable steps:\n");
     let mut shown = 0usize;
@@ -234,17 +238,18 @@ fn user_text(catalog: &Catalog, profile: &Profile, plan: &Plan) -> String {
         }
         shown += 1;
         let name = catalog.skill_name(step.skill_id).unwrap_or("unknown skill");
-        text.push_str(&format!(
-            "- {} {name}, {}, {} min. {note}\n",
+        let _ = writeln!(
+            text,
+            "- {} {name}, {}, {} min. {note}",
             step.skill_id.get(),
             step.action,
             step.minutes
-        ));
+        );
     }
     if shown == 0 {
         text.push_str("- none\n");
     } else if hidden > 0 {
-        text.push_str(&format!("- and {hidden} more\n"));
+        let _ = writeln!(text, "- and {hidden} more");
     }
     text
 }
@@ -289,7 +294,7 @@ fn transfer_note(
             Strength::Full => "full",
             Strength::Partial => "partial",
         };
-        let why = clip(&transfer.why, NOTE_CAP);
+        let why = clip(&transfer.why, NOTE_CAP).trim();
         notes.push(format!(
             "transfer from {} {name} ({strength}): {why}",
             transfer.from.get()
@@ -348,15 +353,6 @@ fn level_name(level: Level) -> &'static str {
         Level::Working => "working",
         Level::Fluent => "fluent",
     }
-}
-
-fn clip(text: &str, max_chars: usize) -> &str {
-    let end = text
-        .char_indices()
-        .nth(max_chars)
-        .map(|(index, _)| index)
-        .unwrap_or(text.len());
-    text[..end].trim()
 }
 
 #[cfg(test)]

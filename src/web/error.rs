@@ -8,7 +8,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum AppError {
-    #[error("{0}")]
+    #[error(transparent)]
     Plan(#[from] PlanError),
 
     #[error("unknown skill")]

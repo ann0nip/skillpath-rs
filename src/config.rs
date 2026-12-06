@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::num::NonZeroU16;
+use std::str::FromStr;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -116,13 +117,20 @@ pub enum JsonMode {
     JsonSchema,
 }
 
-impl JsonMode {
-    fn from_name(name: &str) -> Option<Self> {
+/// A name that is not one of the values a mode accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("not a known mode name")]
+pub struct UnknownName;
+
+impl FromStr for JsonMode {
+    type Err = UnknownName;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
         match name {
-            "none" => Some(Self::None),
-            "json_object" => Some(Self::JsonObject),
-            "json_schema" => Some(Self::JsonSchema),
-            _ => None,
+            "none" => Ok(Self::None),
+            "json_object" => Ok(Self::JsonObject),
+            "json_schema" => Ok(Self::JsonSchema),
+            _ => Err(UnknownName),
         }
     }
 }
@@ -157,17 +165,21 @@ impl ChaosMode {
             _ => Self::Ok,
         }
     }
+}
 
-    pub fn from_name(name: &str) -> Option<Self> {
+impl FromStr for ChaosMode {
+    type Err = UnknownName;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
         match name {
-            "ok" => Some(Self::Ok),
-            "timeout" => Some(Self::Timeout),
-            "error" => Some(Self::Error),
-            "garbage" => Some(Self::Garbage),
-            "bad_ids" => Some(Self::BadIds),
-            "slow" => Some(Self::Slow),
-            "unauthorized" => Some(Self::Unauthorized),
-            _ => None,
+            "ok" => Ok(Self::Ok),
+            "timeout" => Ok(Self::Timeout),
+            "error" => Ok(Self::Error),
+            "garbage" => Ok(Self::Garbage),
+            "bad_ids" => Ok(Self::BadIds),
+            "slow" => Ok(Self::Slow),
+            "unauthorized" => Ok(Self::Unauthorized),
+            _ => Err(UnknownName),
         }
     }
 }
@@ -245,9 +257,9 @@ impl Config {
 
         let json_mode = match json_mode_raw {
             None => JsonMode::JsonObject,
-            Some(value) => match JsonMode::from_name(&value) {
-                Some(mode) => mode,
-                None => {
+            Some(value) => match value.parse::<JsonMode>() {
+                Ok(mode) => mode,
+                Err(_) => {
                     return Err(invalid(
                         LLM_JSON_MODE,
                         value,
@@ -309,9 +321,9 @@ impl Config {
 
         let chaos = match chaos_raw {
             None => ChaosMode::Ok,
-            Some(value) => match ChaosMode::from_name(&value) {
-                Some(mode) => mode,
-                None => {
+            Some(value) => match value.parse::<ChaosMode>() {
+                Ok(mode) => mode,
+                Err(_) => {
                     return Err(invalid(
                         LLM_CHAOS,
                         value,

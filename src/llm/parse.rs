@@ -1,42 +1,34 @@
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use thiserror::Error;
 
 /// Why a reply could not be turned into `T`. The text does not quote the reply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParseError {
-    message: &'static str,
-}
+#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+pub enum ParseError {
+    #[error("the reply has no JSON object")]
+    NoObject,
 
-impl ParseError {
-    pub const NO_OBJECT: Self = Self {
-        message: "the reply has no JSON object",
-    };
-    pub const INVALID: Self = Self {
-        message: "the reply is not valid JSON",
-    };
-    pub const NOT_OBJECT: Self = Self {
-        message: "the reply is not a JSON object",
-    };
-    pub const FIELDS: Self = Self {
-        message: "the reply does not match the expected fields",
-    };
+    #[error("the reply is not valid JSON")]
+    Invalid,
 
-    pub fn message(self) -> &'static str {
-        self.message
-    }
+    #[error("the reply is not a JSON object")]
+    NotObject,
+
+    #[error("the reply does not match the expected fields")]
+    Fields,
 }
 
 /// Strips markdown fences, reads the first JSON object, and ignores unknown fields.
 pub fn parse_json_object<T: DeserializeOwned>(text: &str) -> Result<T, ParseError> {
     let stripped = strip_fences(text);
-    let start = find_object_start(&stripped).ok_or(ParseError::NO_OBJECT)?;
+    let start = find_object_start(&stripped).ok_or(ParseError::NoObject)?;
     let mut deserializer = serde_json::Deserializer::from_str(&stripped[start..]);
     let value =
-        serde_json::Value::deserialize(&mut deserializer).map_err(|_| ParseError::INVALID)?;
+        serde_json::Value::deserialize(&mut deserializer).map_err(|_| ParseError::Invalid)?;
     if !value.is_object() {
-        return Err(ParseError::NOT_OBJECT);
+        return Err(ParseError::NotObject);
     }
-    T::deserialize(value).map_err(|_| ParseError::FIELDS)
+    T::deserialize(value).map_err(|_| ParseError::Fields)
 }
 
 fn strip_fences(text: &str) -> String {
@@ -111,15 +103,15 @@ mod tests {
     fn rejects_prose_broken_json_and_the_wrong_shape() {
         assert_eq!(
             parse_json_object::<Sample>("no object here"),
-            Err(ParseError::NO_OBJECT)
+            Err(ParseError::NoObject)
         );
         assert_eq!(
             parse_json_object::<Sample>("{\"id\":1,}"),
-            Err(ParseError::INVALID)
+            Err(ParseError::Invalid)
         );
         assert_eq!(
             parse_json_object::<Sample>("{\"id\":\"nope\"}"),
-            Err(ParseError::FIELDS)
+            Err(ParseError::Fields)
         );
     }
 }

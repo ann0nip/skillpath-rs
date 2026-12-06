@@ -270,6 +270,7 @@ fn failure_for(err: &LlmError, budget: &CallBudget) -> AdviceFailure {
         LlmError::Unreachable => AdviceFailure::Unreachable,
         LlmError::Unavailable { .. } => AdviceFailure::Unavailable,
         LlmError::BadStatus { status } => AdviceFailure::Refused { status: *status },
+        LlmError::NoCompletion => AdviceFailure::BadReply,
         LlmError::BreakerOpen => AdviceFailure::BreakerOpen,
     }
 }
@@ -330,6 +331,7 @@ fn notice_for(err: &LlmError) -> &'static str {
         | LlmError::Unreachable
         | LlmError::Unavailable { .. }
         | LlmError::BadStatus { .. }
+        | LlmError::NoCompletion
         | LlmError::BreakerOpen => NOTICE_DEGRADED,
     }
 }
@@ -360,7 +362,7 @@ where
     V: ProposalValidator<T> + ?Sized,
 {
     let value = parse_json_object(content)
-        .map_err(|err: ParseError| vec![RepairIssue::Other(err.message().to_owned())])?;
+        .map_err(|err: ParseError| vec![RepairIssue::Other(err.to_string())])?;
     match validator.validate(&value) {
         Ok(()) => Ok(value),
         Err(problems) if problems.is_empty() => Err(vec![RepairIssue::Other(
@@ -385,13 +387,11 @@ fn repair_user(original_user: &str, previous: &str, problems: &[RepairIssue]) ->
     text
 }
 
-fn clip(text: &str, max_chars: usize) -> &str {
-    let end = text
-        .char_indices()
+/// The first `max_chars` characters of `text`, cut on a char boundary.
+pub(crate) fn clip(text: &str, max_chars: usize) -> &str {
+    text.char_indices()
         .nth(max_chars)
-        .map(|(index, _)| index)
-        .unwrap_or(text.len());
-    &text[..end]
+        .map_or(text, |(end, _)| &text[..end])
 }
 
 #[cfg(test)]
@@ -464,6 +464,17 @@ mod tests {
         let text = advice.failure.expect("failure").notice();
         assert_eq!(text, "The model call timed out.");
         assert!(!text.contains("0 s"));
+    }
+
+    #[tokio::test]
+    async fn a_reply_without_a_completion_is_not_usable() {
+        let script = ScriptedLlm::always(Err(LlmError::NoCompletion));
+        let advice = run_task(&script, &Allow(4), sample_task(1)).await;
+        assert_eq!(advice.value.id, 1);
+        assert!(advice.degraded);
+        assert_eq!(advice.notice, Some(NOTICE_DEGRADED));
+        assert_eq!(advice.failure, Some(AdviceFailure::BadReply));
+        assert_eq!(script.calls(), 1);
     }
 
     #[tokio::test]
