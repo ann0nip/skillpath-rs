@@ -168,10 +168,14 @@ fn load(dir: &Path) -> Result<Memory, AppError> {
     } else {
         Some(RevisionLog::from_revisions(stored.revisions).map_err(|_| AppError::Store)?)
     };
-    Ok(Memory {
+    let memory = Memory {
         profile: stored.profile,
         log,
-    })
+    };
+    if !goals_match(&memory) {
+        return Err(AppError::GoalMismatch);
+    }
+    Ok(memory)
 }
 
 fn write_atomic(dir: &Path, memory: &Memory) -> Result<(), AppError> {
@@ -271,6 +275,31 @@ mod tests {
         assert_eq!(err.status(), axum::http::StatusCode::INTERNAL_SERVER_ERROR);
         assert!(!message.contains('/'));
         assert!(!message.contains(FILE_NAME));
+    }
+
+    #[test]
+    fn a_goal_mismatch_fails_startup_without_a_path() {
+        let dir = fresh();
+        let store = Store::open(&dir).expect("open");
+        let catalog = Catalog::from_embedded().expect("catalog");
+        let clock = FixedClock::on(NaiveDate::from_ymd_opt(2026, 12, 7).expect("date"));
+        store
+            .seed_demo(&catalog, NonZeroU16::new(20).expect("block"), &clock)
+            .expect("seed");
+        let path = dir.join(FILE_NAME);
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
+        value["profile"]["goal_id"] = serde_json::json!("rust-fundamentals");
+        fs::write(&path, serde_json::to_vec_pretty(&value).expect("encode")).expect("write");
+
+        let Err(err) = Store::open(&dir) else {
+            panic!("a mismatched goal should not load");
+        };
+        let message = err.to_string();
+        assert!(message.contains("does not match"));
+        assert!(!message.contains('/'));
+        assert!(!message.contains(FILE_NAME));
+        assert_eq!(err.client_message(), "Something went wrong.");
     }
 
     #[test]

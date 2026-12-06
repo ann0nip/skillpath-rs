@@ -23,6 +23,9 @@ pub enum AppError {
     #[error("stored state is not usable")]
     Store,
 
+    #[error("the saved profile goal does not match the latest revision")]
+    GoalMismatch,
+
     #[error("the page could not be rendered")]
     Render,
 
@@ -36,7 +39,9 @@ impl AppError {
             Self::Plan(_) | Self::UnknownSkill | Self::UnknownGoal | Self::Form(_) => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
-            Self::Store | Self::Render | Self::LockPoisoned => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Store | Self::GoalMismatch | Self::Render | Self::LockPoisoned => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         }
     }
 
@@ -47,7 +52,9 @@ impl AppError {
             Self::UnknownSkill => "Unknown skill.".to_owned(),
             Self::UnknownGoal => "Unknown goal.".to_owned(),
             Self::Form(message) => (*message).to_owned(),
-            Self::Store | Self::Render | Self::LockPoisoned => "Something went wrong.".to_owned(),
+            Self::Store | Self::GoalMismatch | Self::Render | Self::LockPoisoned => {
+                "Something went wrong.".to_owned()
+            }
         }
     }
 }
