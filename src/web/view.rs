@@ -247,7 +247,7 @@ pub fn gap_page(state: &AppState) -> Result<Response, AppError> {
     let snap = state.store.current()?;
     let chrome = chrome(state, "Gap", None);
     let live = match snap.profile {
-        Some(_) => render(&live_template(state, None)?)?,
+        Some(_) => render(&live_template(state, &snap, None)?)?,
         None => String::new(),
     };
     let body = render(&GapTemplate {
@@ -273,7 +273,8 @@ pub fn path_with_coach(
 }
 
 pub fn agent_fragment(state: &AppState, message: Option<&str>) -> Result<Response, AppError> {
-    let mut body = panel_html(state, message)?;
+    let snap = state.store.current()?;
+    let mut body = panel_html(state, &snap, message)?;
     body.push('\n');
     body.push_str(&status_banner_oob(state));
     Ok(page(StatusCode::OK, body))
@@ -297,7 +298,7 @@ fn render_path(
     let snap = state.store.current()?;
     let chrome = chrome(state, "Path", notice);
     let diff = diff_html(snap.revisions(), &state.catalog)?;
-    let agent_panel = panel_html(state, coach_message)?;
+    let agent_panel = panel_html(state, &snap, coach_message)?;
     let body = match snap.latest() {
         Some(latest) => {
             let profile = snap
@@ -398,7 +399,8 @@ pub fn live(state: &AppState, error: Option<&str>) -> Result<Response, AppError>
     } else {
         StatusCode::OK
     };
-    let body = render(&live_template(state, error)?)?;
+    let snap = state.store.current()?;
+    let body = render(&live_template(state, &snap, error)?)?;
     Ok(page(status, body))
 }
 
@@ -516,7 +518,7 @@ fn profile_page(
                 date_text(profile.availability.target_date),
                 Some(profile.goal_id.as_str()),
                 hint.to_owned(),
-                render(&live_template(state, None)?)?,
+                render(&live_template(state, snap, None)?)?,
             )
         }
         None => (60, 5, String::new(), None, String::new(), String::new()),
@@ -536,8 +538,11 @@ fn profile_page(
     Ok(page(StatusCode::OK, body))
 }
 
-fn live_template(state: &AppState, error: Option<&str>) -> Result<LiveTemplate, AppError> {
-    let snap = state.store.current()?;
+fn live_template(
+    state: &AppState,
+    snap: &super::store::Memory,
+    error: Option<&str>,
+) -> Result<LiveTemplate, AppError> {
     let Some(profile) = snap.profile.as_ref() else {
         return Ok(LiveTemplate {
             show_error: true,
@@ -943,8 +948,13 @@ fn demo_controls(state: &AppState) -> Option<DemoControls> {
     })
 }
 
-fn panel_html(state: &AppState, message: Option<&str>) -> Result<String, AppError> {
-    let snap = state.store.current()?;
+/// The coach panel for `snap`. Callers pass the snapshot they already read, so
+/// one page shows one state of the store.
+fn panel_html(
+    state: &AppState,
+    snap: &super::store::Memory,
+    message: Option<&str>,
+) -> Result<String, AppError> {
     let action_seconds = state.config.llm.action_timeout.as_secs();
     let Some(latest) = snap.latest() else {
         return render(&AgentPanelTemplate {
