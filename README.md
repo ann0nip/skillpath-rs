@@ -65,7 +65,7 @@ The LLM stack lives in `src/llm/`. The pages do not call it yet. With no key, no
 | Reply is not JSON | One repair, then the rules fallback | `llm_garbage_repairs_then_falls_back` |
 | Breaker open | Rules fallback, and the provider is not called | `breaker_open_skips_llm` |
 | No API key | No client is built. Status: "LLM not configured, running on rules" | `llm_not_configured_runs_on_rules` |
-| HTTP 401 or 403 | No retry. Later calls stop until restart or a chaos change. Status: "LLM key rejected, running on rules" | `llm_key_rejected_falls_back` |
+| HTTP 401, 403, or a 400 that names an API key | No retry. Later calls stop until restart or a chaos change. Status: "LLM key rejected, running on rules" | `llm_key_rejected_falls_back`, `http_400_invalid_api_key_is_rejected` |
 
 ## Verification
 

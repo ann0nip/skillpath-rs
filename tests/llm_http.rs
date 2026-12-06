@@ -27,6 +27,8 @@ struct Fake {
     auths: Arc<Mutex<Vec<String>>>,
     status: StatusCode,
     content: Option<String>,
+    /// Error body. `None` uses the shared marker. Not used when `content` is set.
+    error_body: Option<String>,
 }
 
 async fn chat(
@@ -55,7 +57,8 @@ async fn chat(
         });
         return Json(payload).into_response();
     }
-    (fake.status, MARKER.to_owned()).into_response()
+    let body = fake.error_body.clone().unwrap_or_else(|| MARKER.to_owned());
+    (fake.status, body).into_response()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -83,11 +86,57 @@ fn error_fake(status: StatusCode) -> Fake {
         auths: Arc::new(Mutex::new(Vec::new())),
         status,
         content: None,
+        error_body: None,
     }
 }
 
 fn rendered(err: &LlmError) -> String {
     format!("{err} {err:?}")
+}
+
+const XAI_BAD_KEY: &str = r#"{"code":"invalid-argument","error":"Incorrect API key provided..."}"#;
+
+#[tokio::test]
+async fn http_400_invalid_api_key_is_rejected() {
+    let mut fake = error_fake(StatusCode::BAD_REQUEST);
+    fake.error_body = Some(XAI_BAD_KEY.to_owned());
+    let hits = Arc::clone(&fake.hits);
+    let base = spawn(fake).await;
+    let stack = LlmStack::from_config(&common::stack_config(&[(LLM_BASE_URL, &base)])).unwrap();
+    let request = LlmRequest::new("system", "user");
+
+    let err = stack.llm().complete(request.clone()).await.unwrap_err();
+    assert_eq!(err, LlmError::KeyRejected);
+    let shown = rendered(&err);
+    assert!(!shown.contains("Incorrect API key"));
+    assert!(!shown.contains("invalid-argument"));
+    assert!(!shown.contains(XAI_BAD_KEY));
+    assert!(!shown.contains("test-key"));
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert!(stack.key_rejected());
+
+    let again = stack.llm().complete(request).await.unwrap_err();
+    assert_eq!(again, LlmError::KeyRejected);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn http_400_without_an_api_key_mention_is_not_a_rejected_key() {
+    let mut fake = error_fake(StatusCode::BAD_REQUEST);
+    fake.error_body = Some(r#"{"code":"invalid-argument","error":"malformed request"}"#.to_owned());
+    let hits = Arc::clone(&fake.hits);
+    let base = spawn(fake).await;
+    let stack = LlmStack::from_config(&common::stack_config(&[(LLM_BASE_URL, &base)])).unwrap();
+    let request = LlmRequest::new("system", "user");
+
+    let err = stack.llm().complete(request.clone()).await.unwrap_err();
+    assert_eq!(err, LlmError::BadStatus { status: 400 });
+    assert!(!stack.key_rejected());
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    let again = stack.llm().complete(request).await.unwrap_err();
+    assert_eq!(again, LlmError::BadStatus { status: 400 });
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -224,6 +273,7 @@ async fn http_json_mode_is_sent_and_fenced_json_still_parses() {
         auths: Arc::new(Mutex::new(Vec::new())),
         status: StatusCode::OK,
         content: Some(fenced.to_owned()),
+        error_body: None,
     };
     let bodies = Arc::clone(&fake.bodies);
     let base = spawn(fake).await;

@@ -124,6 +124,15 @@ async fn discard_body(response: reqwest::Response) {
     let _ = response.bytes().await;
 }
 
+/// True when the provider body mentions an API key. The bytes are not kept.
+async fn body_names_api_key(response: reqwest::Response) -> bool {
+    let Ok(bytes) = response.bytes().await else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    text.to_ascii_lowercase().contains("api key")
+}
+
 #[async_trait]
 impl Llm for OpenAiCompat {
     async fn complete(&self, request: LlmRequest) -> Result<LlmResponse, LlmError> {
@@ -149,6 +158,16 @@ impl Llm for OpenAiCompat {
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
             tracing::warn!(status, "LLM request failed");
+            // xAI reports a wrong key as 400. Only a missing header is 401.
+            // The body is inspected and dropped; it is never logged or stored.
+            if status == 400 {
+                let rejected = body_names_api_key(response).await;
+                return Err(if rejected {
+                    LlmError::KeyRejected
+                } else {
+                    LlmError::BadStatus { status }
+                });
+            }
             discard_body(response).await;
             return Err(status_error(status));
         }
