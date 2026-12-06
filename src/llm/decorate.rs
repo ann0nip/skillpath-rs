@@ -94,10 +94,11 @@ impl<L> Breaker<L> {
 #[async_trait]
 impl<L: Llm> Llm for Breaker<L> {
     async fn complete(&self, request: LlmRequest) -> Result<LlmResponse, LlmError> {
-        self.state.before_call()?;
+        let trial = self.state.before_call()?;
         let mut flight = Flight {
             state: Arc::clone(&self.state),
             open: true,
+            trial,
         };
         let result = self.inner.complete(request).await;
         flight.disarm();
@@ -109,6 +110,8 @@ impl<L: Llm> Llm for Breaker<L> {
 struct Flight {
     state: Arc<BreakerState>,
     open: bool,
+    /// Only the half-open trial may release the slot if it is cancelled.
+    trial: bool,
 }
 
 impl Flight {
@@ -119,7 +122,7 @@ impl Flight {
 
 impl Drop for Flight {
     fn drop(&mut self) {
-        if self.open {
+        if self.open && self.trial {
             // A cancelled half-open trial must not stick and reject every later call.
             self.state.abandon();
         }
@@ -158,16 +161,17 @@ impl BreakerState {
         }
     }
 
-    fn before_call(&self) -> Result<(), LlmError> {
+    /// `Ok(true)` is the half-open trial. `Ok(false)` is an ordinary closed call.
+    fn before_call(&self) -> Result<bool, LlmError> {
         let mut phase = lock(&self.phase);
         match *phase {
             Phase::Open { until } if Instant::now() < until => Err(LlmError::BreakerOpen),
             Phase::Open { .. } => {
                 *phase = Phase::HalfOpen;
-                Ok(())
+                Ok(true)
             }
             Phase::HalfOpen => Err(LlmError::BreakerOpen),
-            Phase::Closed { .. } => Ok(()),
+            Phase::Closed { .. } => Ok(false),
         }
     }
 
@@ -264,8 +268,9 @@ impl<L: Llm> Llm for Chaos<L> {
     }
 }
 
-/// After HTTP 401 or 403, later calls stop until chaos is set again or the
-/// process restarts. The provider is not called again.
+/// After HTTP 401 or 403, or an HTTP 400 whose body names an API key, later
+/// calls stop until chaos is set again or the process restarts. The provider
+/// is not called again.
 pub struct KeyGate<L> {
     inner: L,
     rejected: Arc<AtomicBool>,
@@ -468,6 +473,68 @@ mod tests {
         let next = breaker.complete(req()).await.unwrap();
         assert_eq!(next.content, "trial");
         assert_eq!(gate.calls.load(Ordering::SeqCst), 3);
+    }
+
+    /// Hangs on calls 0 and 2. Call 1 fails. Later calls succeed.
+    #[derive(Clone)]
+    struct IndexedLlm {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl Llm for IndexedLlm {
+        async fn complete(&self, _request: LlmRequest) -> Result<LlmResponse, LlmError> {
+            match self.calls.fetch_add(1, Ordering::SeqCst) {
+                0 | 2 => std::future::pending().await,
+                1 => Err(LlmError::Unreachable),
+                _ => Ok(LlmResponse::new("next")),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_closed_call_does_not_free_the_trial_slot() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let state = Arc::new(BreakerState::new(1, Duration::from_secs(60)));
+        let breaker = Breaker::new(
+            IndexedLlm {
+                calls: Arc::clone(&calls),
+            },
+            Arc::clone(&state),
+        );
+
+        let mut closed = Box::pin(breaker.complete(req()));
+        tokio::select! {
+            _ = closed.as_mut() => panic!("the closed call should hang"),
+            _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        assert!(matches!(
+            breaker.complete(req()).await,
+            Err(LlmError::Unreachable)
+        ));
+        assert!(state.is_open());
+        state.cooldown_elapsed_for_test();
+
+        let mut trial = Box::pin(breaker.complete(req()));
+        tokio::select! {
+            _ = trial.as_mut() => panic!("the trial should hang"),
+            _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        drop(closed);
+        assert!(
+            matches!(breaker.complete(req()).await, Err(LlmError::BreakerOpen)),
+            "a cancelled closed call freed the trial slot"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        drop(trial);
+        let next = breaker.complete(req()).await.unwrap();
+        assert_eq!(next.content, "next");
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
     }
 
     #[tokio::test]
