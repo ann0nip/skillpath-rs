@@ -360,7 +360,7 @@ where
     V: ProposalValidator<T> + ?Sized,
 {
     let value = parse_json_object(content)
-        .map_err(|err: ParseError| vec![RepairIssue::Other(err.message().to_owned())])?;
+        .map_err(|err: ParseError| vec![RepairIssue::Other(err.to_string())])?;
     match validator.validate(&value) {
         Ok(()) => Ok(value),
         Err(problems) if problems.is_empty() => Err(vec![RepairIssue::Other(
