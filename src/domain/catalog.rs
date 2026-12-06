@@ -538,7 +538,7 @@ mod tests {
         )
         .unwrap_err();
         assert_no_path(&err);
-        assert_eq!(
+        assert!(matches!(
             err,
             CatalogError::MinutesOutOfRange {
                 skill: SkillId(1),
@@ -546,7 +546,7 @@ mod tests {
                 min: MIN_MINUTES,
                 max: MAX_MINUTES,
             }
-        );
+        ));
 
         let high = Catalog::from_strs(
             &skill_json(&[(1, "A", None)]),
@@ -586,28 +586,28 @@ mod tests {
 
         let unknown_goal = Catalog::from_strs(&skills, &meta, &goal_json("g", &[9])).unwrap_err();
         assert_no_path(&unknown_goal);
-        assert_eq!(
-            unknown_goal,
-            CatalogError::UnknownGoalSkill {
-                goal: GoalId::new("g"),
-                skill: SkillId(9),
-            }
-        );
+        assert!(matches!(
+            &unknown_goal,
+            CatalogError::UnknownGoalSkill { goal, skill: SkillId(9) } if *goal == GoalId::new("g")
+        ));
 
         let unknown_meta =
             Catalog::from_strs(&skills, &meta_json(9, 30, "", ""), &goal_json("g", &[1]))
                 .unwrap_err();
         assert_no_path(&unknown_meta);
-        assert_eq!(unknown_meta, CatalogError::UnknownMetaSkill(SkillId(9)));
+        assert!(matches!(
+            unknown_meta,
+            CatalogError::UnknownMetaSkill(SkillId(9))
+        ));
 
         let uncurated = Catalog::from_strs(&skills, &meta, &goal_json("g", &[2])).unwrap_err();
         assert_no_path(&uncurated);
-        assert_eq!(uncurated, CatalogError::Uncurated(SkillId(2)));
+        assert!(matches!(uncurated, CatalogError::Uncurated(SkillId(2))));
 
         let missing_prereq =
             r#"[{"id":2,"minutes":30,"requires":[{"id":1,"kind":"hard"}],"transfers_from":[]}]"#;
         let err = Catalog::from_strs(&skills, missing_prereq, &goal_json("g", &[2])).unwrap_err();
-        assert_eq!(err, CatalogError::Uncurated(SkillId(1)));
+        assert!(matches!(err, CatalogError::Uncurated(SkillId(1))));
     }
 
     #[test]
@@ -676,23 +676,23 @@ mod tests {
         let skills = skill_json(&[(1, "A", None), (2, "B", None)]);
         let empty_why = r#"[{"id":1,"minutes":30,"requires":[],"transfers_from":[{"from":2,"strength":"partial","why":"  "}]}]"#;
         let err = Catalog::from_strs(&skills, empty_why, &goal_json("g", &[1])).unwrap_err();
-        assert_eq!(
+        assert!(matches!(
             err,
             CatalogError::EmptyTransferReason {
                 skill: SkillId(1),
                 from: SkillId(2),
             }
-        );
+        ));
 
         let missing = r#"[{"id":1,"minutes":30,"requires":[],"transfers_from":[{"from":9,"strength":"full","why":"because"}]}]"#;
         let err = Catalog::from_strs(&skills, missing, &goal_json("g", &[1])).unwrap_err();
-        assert_eq!(
+        assert!(matches!(
             err,
             CatalogError::UnknownTransfer {
                 skill: SkillId(1),
                 from: SkillId(9),
             }
-        );
+        ));
     }
 
     #[test]
