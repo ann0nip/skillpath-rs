@@ -38,7 +38,7 @@ The first command should list the commits for that decision. The second should s
 | Stack you built in | Rust |
 | Interface (API, CLI, UI, other) | Web UI (axum + askama + htmx) |
 | Coding agent(s) and model(s) | Cursor cloud agent (implementation); Claude Code (design and code review) |
-| LLM used in the agent feature | OpenAI-compatible client: xAI for the demo, mock in tests. Ollama dropped. |
+| LLM used in the agent feature | OpenAI-compatible client: local Ollama qwen2.5:7b for the demo, or OpenRouter or xAI; mock in tests |
 | Extensions built, if any | None |
 
 ## Decisions
@@ -138,6 +138,23 @@ The first command should list the commits for that decision. The second should s
 - **Commits:** `9f64c0a`, `20abbba`, `367d811`, `a1cc0d4`, `692bc3f`, `30f4208`, `f2fc8fd`, `0bd3a3b`, `43acb47`, `856a3c3`, `5a213e3`, `0cb44f7`, `1419e39`, `1458de3`, `9199d3f`, `9ac8bc7`
 - **Looking back:** Too early to assess.
 - **Design:** DESIGN_v2 no longer lists Ollama as a provider. The client stays OpenAI-compatible.
+
+---
+
+### D8. Path coach on curated transfers
+
+- **When:** day 3
+- **Area:** agent feature
+- **Context:** The model has to change the learner's path in a way a judge can see, and the page has to stay up when the call fails.
+- **Options considered:** Free-form chat; the LLM builds the whole plan; auto-apply; reorder or argue.
+- **Choice:** The rules path renders first. The coach may only cheapen a step by one level, and only when a curated transfer comes from a skill the learner already knows. Rust checks the reply, allows one repair, then keeps the rules path. The learner presses Apply. The same OpenAI-compatible client can point at local Ollama, OpenRouter, or xAI. The demo model is local Ollama `qwen2.5:7b`, unless an OpenRouter key is used.
+- **Why:** Grounded, bounded, easy to show, and safe to fail. A bad reply cannot add steps or replace the plan.
+- **Agent's role:** The brief fixed the scope. The agent wired the coach into `/path`, the checks, and a notice for each failure. The developer runs the local model.
+- **Commits:**
+- **Looking back:** Too early to assess.
+- **Fallback:** Rules first, one repair, a typed notice per failure, an overall time limit, the banner read from the stack, and a chaos toggle that resets the breaker.
+
+---
 
 ## Anything else
 
