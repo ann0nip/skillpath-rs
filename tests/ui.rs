@@ -243,6 +243,58 @@ async fn the_path_shows_the_scratch_and_saved_totals() {
 }
 
 #[tokio::test]
+async fn saving_availability_replans_before_done() {
+    let dir = fresh_dir();
+    let app = test_app(&dir);
+    typescript_profile(&app).await;
+    build(&app).await;
+    let before = saved_plan(&dir);
+    assert_eq!(
+        before.eta,
+        NaiveDate::from_ymd_opt(2026, 12, 21).expect("eta")
+    );
+
+    let (status, _, location) = send(
+        &app,
+        post(
+            "/profile/availability",
+            "minutes_per_day=15&days_per_week=2",
+        ),
+    )
+    .await;
+    let body = follow(&app, status, location).await;
+    assert!(body.contains("What changed"));
+    assert_eq!(revisions(&dir), 2);
+    let replanned = saved_plan(&dir);
+    assert!(replanned.eta > before.eta);
+    assert!(replanned
+        .steps
+        .iter()
+        .all(|step| { step.blocks.iter().all(|block| block.minutes <= 15) }));
+    let eta = replanned.eta;
+    let remaining = replanned.remaining_minutes;
+
+    let home = read(&app, "/").await;
+    let (status, _, location) = send(
+        &app,
+        post(
+            "/today/done",
+            &format!("revision_id={}", revision_id(&home)),
+        ),
+    )
+    .await;
+    let _ = follow(&app, status, location).await;
+    let after = saved_plan(&dir);
+    assert_eq!(revisions(&dir), 3);
+    assert!(after.eta <= eta);
+    assert!(after.remaining_minutes < remaining);
+    assert!(after
+        .steps
+        .iter()
+        .all(|step| { step.blocks.iter().all(|block| block.minutes <= 15) }));
+}
+
+#[tokio::test]
 async fn done_completes_one_block_and_lowers_the_remaining_minutes() {
     let dir = fresh_dir();
     let app = test_app(&dir);

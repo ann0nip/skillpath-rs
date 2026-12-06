@@ -115,7 +115,8 @@ async fn save_availability(
     Form(form): Form<AvailabilityForm>,
 ) -> Result<Response, AppError> {
     match actions::save_availability(&state, form) {
-        Ok(()) => Ok(redirect("/profile")),
+        Ok(Apply::Changed) => Ok(redirect("/path")),
+        Ok(Apply::Saved | Apply::Unchanged | Apply::Stale) => Ok(redirect("/profile")),
         Err(err) => view::fail(&state, err),
     }
 }

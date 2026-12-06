@@ -121,14 +121,40 @@ pub fn remove_skill(state: &AppState, form: RemoveForm) -> Result<(), AppError> 
     })
 }
 
-pub fn save_availability(state: &AppState, form: AvailabilityForm) -> Result<(), AppError> {
+pub fn save_availability(state: &AppState, form: AvailabilityForm) -> Result<Apply, AppError> {
     let availability = availability(form.minutes_per_day, form.days_per_week, form.target_date)?;
+    let catalog = state.catalog.clone();
+    let block = state.config.block_minutes;
+    let clock = state.clock.clone();
     state.store.edit(|memory| {
-        let Some(profile) = memory.profile.as_mut() else {
-            return Err(AppError::Form("Save a profile first."));
+        {
+            let Some(profile) = memory.profile.as_mut() else {
+                return Err(AppError::Form("Save a profile first."));
+            };
+            profile.availability = availability;
+        }
+        if memory.log.is_none() {
+            return Ok(Apply::Saved);
+        }
+        let profile = memory
+            .profile
+            .clone()
+            .ok_or(AppError::Form("Save a profile first."))?;
+        let Some(latest) = latest(memory) else {
+            return Err(AppError::Store);
         };
-        profile.availability = availability;
-        Ok(())
+        let goal = catalog
+            .goal(latest.goal_id.as_str())
+            .ok_or(AppError::UnknownGoal)?
+            .clone();
+        let revision = replan_goal(&latest, &profile, &goal, &catalog, block, clock.as_ref())?;
+        set_profile_goal(memory, goal.id.clone());
+        memory
+            .log
+            .as_mut()
+            .ok_or(AppError::Store)?
+            .record(revision)?;
+        Ok(Apply::Changed)
     })
 }
 
