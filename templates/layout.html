@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ chrome.title }} · SkillPath</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M8 23c5 0 4-14 9-14s3 9 7 9' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
   <script src="/assets/htmx-2.0.11.min.js"></script>
   <script>
     htmx.config.responseHandling = [
@@ -14,157 +15,51 @@
     ];
   </script>
   <style>
-    :root {
-      --paper: #f3ecdf;
-      --ink: #241c16;
-      --muted: #6b5c4e;
-      --copper: #8d4a32;
-      --pine: #1f5c4d;
-      --card: #fffaf3;
-      --line: #e4d7c6;
-      --banner: #f6e3c4;
-      --banner-ink: #5a3a10;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: var(--paper);
-      color: var(--ink);
-      font: 17px/1.5 ui-sans-serif, "Segoe UI", sans-serif;
-    }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.75rem 1.5rem;
-      align-items: baseline;
-      justify-content: space-between;
-      max-width: 52rem;
-      margin: 0 auto;
-      padding: 1.25rem 1.25rem 0;
-    }
-    .brand {
-      font-family: Georgia, "Iowan Old Style", Palatino, serif;
-      font-size: 1.35rem;
-      color: var(--ink);
-      text-decoration: none;
-    }
-    nav { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; }
-    nav a { color: var(--pine); text-decoration: none; }
-    nav a:hover { text-decoration: underline; }
-    main { max-width: 52rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem; }
-    h1, h2, h3 {
-      font-family: Georgia, "Iowan Old Style", Palatino, serif;
-      font-weight: 600;
-      line-height: 1.2;
-      margin: 0 0 0.6rem;
-    }
-    h1 { font-size: 2rem; }
-    p { margin: 0.4rem 0 0.8rem; }
-    .banner, .notice, .error {
-      max-width: 52rem;
-      margin: 1rem auto 0;
-      padding: 0.7rem 1rem;
-      border-radius: 0.6rem;
-    }
-    .banner { background: var(--banner); color: var(--banner-ink); }
-    .banner:empty { display: none; }
-    main .notice, main .error { margin: 0 0 1rem; }
-    .notice { background: #e7f0ec; color: var(--pine); }
-    .error { background: #f8e4df; color: #6e2a22; }
-    form { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; margin: 0.6rem 0 1.2rem; }
-    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.92rem; color: var(--muted); }
-    input, select {
-      font: inherit;
-      color: var(--ink);
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: 0.45rem;
-      padding: 0.4rem 0.55rem;
-      min-width: 8rem;
-    }
-    button {
-      font: inherit;
-      background: var(--pine);
-      color: white;
-      border: 0;
-      border-radius: 999px;
-      padding: 0.45rem 0.95rem;
-      cursor: pointer;
-    }
-    button.secondary {
-      background: transparent;
-      color: var(--ink);
-      border: 1px solid var(--line);
-    }
-    .card, .step, .today-card {
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: 0.8rem;
-      padding: 0.9rem 1rem;
-      margin: 0 0 0.8rem;
-    }
-    .today-card h2 { font-size: 1.6rem; }
-    .kicker { color: var(--copper); letter-spacing: 0.04em; text-transform: uppercase; font-size: 0.78rem; }
-    .totals { font-size: 1.05rem; }
-    .kept { color: var(--copper); font-style: italic; }
-    .diff { border-left: 3px solid var(--copper); padding-left: 0.9rem; margin: 0 0 1.2rem; }
-    ul, ol { margin: 0.3rem 0 1rem; padding-left: 1.2rem; }
-    .profile-skill, .gap-skill, .step { list-style: none; }
-    .profile-skill { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; align-items: center; margin: 0 0 0.45rem; }
-    .profile-skill form { margin: 0; }
-    .hint { color: var(--muted); }
-    .badge {
-      display: inline-block;
-      background: var(--copper);
-      color: white;
-      border-radius: 999px;
-      padding: 0.05rem 0.55rem;
-      font-size: 0.78rem;
-      letter-spacing: 0.04em;
-    }
-    .htmx-indicator { display: none; }
-    .htmx-indicator.htmx-request { display: block; }
-    footer.demo {
-      max-width: 52rem;
-      margin: 0 auto;
-      padding: 0 1.25rem 2.5rem;
-      color: var(--muted);
-    }
-    a { color: var(--pine); }
+{% include "style.css" %}
   </style>
 </head>
-<body>
-  <header>
-    <a class="brand" href="/">SkillPath</a>
-    <nav>
-      <a href="/">Home</a>
-      <a href="/profile">Profile</a>
-      <a href="/gap">Gap</a>
-      <a href="/path">Path</a>
-      <a href="/progress">Progress</a>
-    </nav>
+<body class="page-{% block page %}other{% endblock %}">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#4f46e5"/><path d="M8 23c5 0 4-14 9-14s3 9 7 9" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="8" cy="23" r="2.4" fill="#fff"/><circle cx="24" cy="18" r="2.4" fill="#c7d2fe"/></svg>
+        <span>SkillPath<small>From the skills you have to the stack you want</small></span>
+      </a>
+      <nav aria-label="The five capabilities">
+        <ol class="steps">
+          <li><a href="/profile"{% if chrome.title == "Profile" || chrome.title == "Set up your path" %} aria-current="page"{% endif %}><span class="step-num">1</span><span class="step-text"><span class="step-page">Profile</span><span class="step-cap">Skill profile</span></span></a></li>
+          <li><a href="/gap"{% if chrome.title == "Gap" %} aria-current="page"{% endif %}><span class="step-num">2</span><span class="step-text"><span class="step-page">Gap</span><span class="step-cap">Gap analysis</span></span></a></li>
+          <li><a href="/path"{% if chrome.title == "Path" %} aria-current="page"{% endif %}><span class="step-num">3</span><span class="step-text"><span class="step-page">Path</span><span class="step-cap">Learning path</span></span></a></li>
+          <li><a href="/"{% if chrome.title == "Today" || chrome.title == "Progress" %} aria-current="page"{% endif %}><span class="step-num">4</span><span class="step-text"><span class="step-page">Today &amp; progress</span><span class="step-cap">Progress check</span></span></a></li>
+          <li><a href="/path#agent-panel"><span class="step-num">5</span><span class="step-text"><span class="step-page">Coach</span><span class="step-cap">Agent feature</span></span></a></li>
+        </ol>
+      </nav>
+    </div>
   </header>
   <p id="status-banner" class="banner" role="status">{% if let Some(text) = chrome.banner %}{{ text }}{% endif %}</p>
-  <main>
+  <main id="main">
     {% if let Some(text) = chrome.notice %}
-      <p class="notice" role="status">{{ text }}</p>
+      <p class="notice page-notice" role="status">{{ text }}</p>
     {% endif %}
     {% block content %}{% endblock %}
   </main>
   {% if let Some(demo) = chrome.demo %}
     <footer class="demo">
-      <p>Demo controls</p>
-      <form method="post" action="/dev/chaos">
-        <label>Mode
-          <select name="mode">
-            {% for mode in demo.modes %}
-              <option value="{{ mode.value }}"{{ mode.selected }}>{{ mode.value }}</option>
-            {% endfor %}
-          </select>
-        </label>
-        <button type="submit">Set mode</button>
-      </form>
-      <p class="hint">{{ demo.hint }}</p>
+      <div class="demo-box">
+        <p class="demo-title">Demo controls</p>
+        <form method="post" action="/dev/chaos">
+          <label>LLM failure mode
+            <select name="mode">
+              {% for mode in demo.modes %}
+                <option value="{{ mode.value }}"{{ mode.selected }}>{{ mode.value }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit" class="secondary">Set mode</button>
+        </form>
+        <p class="hint">{{ demo.hint }}</p>
+      </div>
     </footer>
   {% endif %}
 </body>
