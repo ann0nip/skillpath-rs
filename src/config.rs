@@ -11,6 +11,10 @@ pub const LLM_MODEL: &str = "LLM_MODEL";
 pub const LLM_TIMEOUT_MS: &str = "LLM_TIMEOUT_MS";
 pub const LLM_TEMPERATURE: &str = "LLM_TEMPERATURE";
 pub const LLM_JSON_MODE: &str = "LLM_JSON_MODE";
+pub const LLM_RETRIES: &str = "LLM_RETRIES";
+pub const LLM_BREAKER_THRESHOLD: &str = "LLM_BREAKER_THRESHOLD";
+pub const LLM_BREAKER_COOLDOWN_S: &str = "LLM_BREAKER_COOLDOWN_S";
+pub const LLM_CHAOS: &str = "LLM_CHAOS";
 pub const SKILLPATH_BLOCK_MINUTES: &str = "SKILLPATH_BLOCK_MINUTES";
 
 pub const DEFAULT_BASE_URL: &str = "https://api.x.ai/v1";
@@ -18,6 +22,9 @@ pub const DEFAULT_BASE_URL: &str = "https://api.x.ai/v1";
 pub const DEFAULT_MODEL: &str = "grok-4.20-0309-non-reasoning";
 pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
 pub const DEFAULT_TEMPERATURE: f32 = 0.0;
+pub const DEFAULT_RETRIES: u32 = 1;
+pub const DEFAULT_BREAKER_THRESHOLD: u32 = 2;
+pub const DEFAULT_BREAKER_COOLDOWN_S: u64 = 30;
 pub const DEFAULT_BLOCK_MINUTES: NonZeroU16 = match NonZeroU16::new(20) {
     Some(minutes) => minutes,
     None => panic!("the default block length must not be zero"),
@@ -53,6 +60,14 @@ pub struct LlmConfig {
     pub timeout: Duration,
     pub temperature: f32,
     pub json_mode: JsonMode,
+    /// Extra attempts after a timeout, HTTP 429 or HTTP 5xx.
+    pub retries: u32,
+    /// Consecutive transport failures before the breaker opens.
+    pub breaker_threshold: u32,
+    /// How long the breaker stays open before one trial call.
+    pub breaker_cooldown: Duration,
+    /// Initial fault-injection mode. The running mode is shared state and can change.
+    pub chaos: ChaosMode,
 }
 
 impl LlmConfig {
@@ -97,6 +112,51 @@ impl JsonMode {
     }
 }
 
+/// Faults injected in front of the provider. `Ok` calls the provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ChaosMode {
+    Ok = 0,
+    Timeout = 1,
+    Error = 2,
+    Garbage = 3,
+    BadIds = 4,
+    Slow = 5,
+    Unauthorized = 6,
+}
+
+impl ChaosMode {
+    pub fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Unknown values read as `Ok`, so a bad byte cannot panic the process.
+    pub fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Timeout,
+            2 => Self::Error,
+            3 => Self::Garbage,
+            4 => Self::BadIds,
+            5 => Self::Slow,
+            6 => Self::Unauthorized,
+            _ => Self::Ok,
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "ok" => Some(Self::Ok),
+            "timeout" => Some(Self::Timeout),
+            "error" => Some(Self::Error),
+            "garbage" => Some(Self::Garbage),
+            "bad_ids" => Some(Self::BadIds),
+            "slow" => Some(Self::Slow),
+            "unauthorized" => Some(Self::Unauthorized),
+            _ => None,
+        }
+    }
+}
+
 impl Config {
     /// Reads the process environment.
     pub fn from_env() -> Result<Self, ConfigError> {
@@ -105,7 +165,7 @@ impl Config {
 
     /// Reads values through `lookup`, so tests never touch the process environment.
     /// An unset or blank value means the default. Every variable is looked up on every
-    /// call, even when an earlier one is unset: the README test relies on it.
+    /// call, even when an earlier value is invalid: the README test relies on it.
     pub fn from_lookup<F>(lookup: F) -> Result<Self, ConfigError>
     where
         F: Fn(&str) -> Option<String>,
@@ -116,9 +176,21 @@ impl Config {
                 .filter(|value| !value.is_empty())
         };
 
-        let api_key = get(LLM_API_KEY).map(ApiKey);
+        let api_key_raw = get(LLM_API_KEY);
+        let base_url_raw = get(LLM_BASE_URL);
+        let model_raw = get(LLM_MODEL);
+        let timeout_raw = get(LLM_TIMEOUT_MS);
+        let temperature_raw = get(LLM_TEMPERATURE);
+        let json_mode_raw = get(LLM_JSON_MODE);
+        let block_raw = get(SKILLPATH_BLOCK_MINUTES);
+        let retries_raw = get(LLM_RETRIES);
+        let threshold_raw = get(LLM_BREAKER_THRESHOLD);
+        let cooldown_raw = get(LLM_BREAKER_COOLDOWN_S);
+        let chaos_raw = get(LLM_CHAOS);
 
-        let base_url = match get(LLM_BASE_URL) {
+        let api_key = api_key_raw.map(ApiKey);
+
+        let base_url = match base_url_raw {
             None => DEFAULT_BASE_URL.to_owned(),
             Some(value) if value.starts_with("http://") || value.starts_with("https://") => {
                 value.trim_end_matches('/').to_owned()
@@ -126,9 +198,9 @@ impl Config {
             Some(value) => return Err(invalid(LLM_BASE_URL, value, "an http or https URL")),
         };
 
-        let model = get(LLM_MODEL).unwrap_or_else(|| DEFAULT_MODEL.to_owned());
+        let model = model_raw.unwrap_or_else(|| DEFAULT_MODEL.to_owned());
 
-        let timeout_ms = match get(LLM_TIMEOUT_MS) {
+        let timeout_ms = match timeout_raw {
             None => DEFAULT_TIMEOUT_MS,
             Some(value) => match value.parse::<u64>() {
                 Ok(ms) if ms > 0 => ms,
@@ -136,7 +208,7 @@ impl Config {
             },
         };
 
-        let temperature = match get(LLM_TEMPERATURE) {
+        let temperature = match temperature_raw {
             None => DEFAULT_TEMPERATURE,
             Some(value) => match value.parse::<f32>() {
                 Ok(t) if (0.0..=MAX_TEMPERATURE).contains(&t) => t,
@@ -144,7 +216,7 @@ impl Config {
             },
         };
 
-        let json_mode = match get(LLM_JSON_MODE) {
+        let json_mode = match json_mode_raw {
             None => JsonMode::JsonObject,
             Some(value) => match JsonMode::from_name(&value) {
                 Some(mode) => mode,
@@ -158,7 +230,7 @@ impl Config {
             },
         };
 
-        let block_minutes = match get(SKILLPATH_BLOCK_MINUTES) {
+        let block_minutes = match block_raw {
             None => DEFAULT_BLOCK_MINUTES,
             Some(value) => match value.parse::<NonZeroU16>() {
                 Ok(minutes) => minutes,
@@ -172,6 +244,56 @@ impl Config {
             },
         };
 
+        let retries = match retries_raw {
+            None => DEFAULT_RETRIES,
+            Some(value) => match value.parse::<u32>() {
+                Ok(retries) if retries <= 5 => retries,
+                _ => return Err(invalid(LLM_RETRIES, value, "a whole number from 0 to 5")),
+            },
+        };
+
+        let breaker_threshold = match threshold_raw {
+            None => DEFAULT_BREAKER_THRESHOLD,
+            Some(value) => match value.parse::<u32>() {
+                Ok(threshold) if threshold > 0 => threshold,
+                _ => {
+                    return Err(invalid(
+                        LLM_BREAKER_THRESHOLD,
+                        value,
+                        "a positive whole number",
+                    ))
+                }
+            },
+        };
+
+        let breaker_cooldown_s = match cooldown_raw {
+            None => DEFAULT_BREAKER_COOLDOWN_S,
+            Some(value) => match value.parse::<u64>() {
+                Ok(seconds) => seconds,
+                Err(_) => {
+                    return Err(invalid(
+                        LLM_BREAKER_COOLDOWN_S,
+                        value,
+                        "a whole number of seconds",
+                    ))
+                }
+            },
+        };
+
+        let chaos = match chaos_raw {
+            None => ChaosMode::Ok,
+            Some(value) => match ChaosMode::from_name(&value) {
+                Some(mode) => mode,
+                None => {
+                    return Err(invalid(
+                        LLM_CHAOS,
+                        value,
+                        "ok, timeout, error, garbage, bad_ids, slow or unauthorized",
+                    ))
+                }
+            },
+        };
+
         Ok(Self {
             llm: LlmConfig {
                 api_key,
@@ -180,6 +302,10 @@ impl Config {
                 timeout: Duration::from_millis(timeout_ms),
                 temperature,
                 json_mode,
+                retries,
+                breaker_threshold,
+                breaker_cooldown: Duration::from_secs(breaker_cooldown_s),
+                chaos,
             },
             block_minutes,
         })
@@ -217,6 +343,13 @@ mod tests {
         assert_eq!(config.llm.timeout, Duration::from_millis(8000));
         assert_eq!(config.llm.temperature, 0.0);
         assert_eq!(config.llm.json_mode, JsonMode::JsonObject);
+        assert_eq!(config.llm.retries, DEFAULT_RETRIES);
+        assert_eq!(config.llm.breaker_threshold, DEFAULT_BREAKER_THRESHOLD);
+        assert_eq!(
+            config.llm.breaker_cooldown,
+            Duration::from_secs(DEFAULT_BREAKER_COOLDOWN_S)
+        );
+        assert_eq!(config.llm.chaos, ChaosMode::Ok);
         assert_eq!(config.block_minutes.get(), 20);
     }
 
@@ -246,6 +379,10 @@ mod tests {
             (LLM_TEMPERATURE, "0.5"),
             (LLM_JSON_MODE, "none"),
             (SKILLPATH_BLOCK_MINUTES, "25"),
+            (LLM_RETRIES, "0"),
+            (LLM_BREAKER_THRESHOLD, "4"),
+            (LLM_BREAKER_COOLDOWN_S, "0"),
+            (LLM_CHAOS, " unauthorized "),
         ])
         .unwrap();
         assert_eq!(config.llm.base_url, "http://localhost:11434/v1");
@@ -254,6 +391,10 @@ mod tests {
         assert_eq!(config.llm.temperature, 0.5);
         assert_eq!(config.llm.json_mode, JsonMode::None);
         assert_eq!(config.block_minutes.get(), 25);
+        assert_eq!(config.llm.retries, 0);
+        assert_eq!(config.llm.breaker_threshold, 4);
+        assert_eq!(config.llm.breaker_cooldown, Duration::from_secs(0));
+        assert_eq!(config.llm.chaos, ChaosMode::Unauthorized);
     }
 
     #[test]
@@ -286,6 +427,42 @@ mod tests {
     }
 
     #[test]
+    fn every_variable_is_looked_up_even_when_one_is_invalid() {
+        let read = RefCell::new(Vec::new());
+        let result = Config::from_lookup(|name| {
+            read.borrow_mut().push(name.to_owned());
+            if name == LLM_BASE_URL {
+                Some("not-a-url".to_owned())
+            } else {
+                None
+            }
+        });
+        assert!(matches!(
+            result,
+            Err(ConfigError::Invalid {
+                name: LLM_BASE_URL,
+                ..
+            })
+        ));
+        let read = read.into_inner();
+        for name in [
+            LLM_API_KEY,
+            LLM_BASE_URL,
+            LLM_MODEL,
+            LLM_TIMEOUT_MS,
+            LLM_TEMPERATURE,
+            LLM_JSON_MODE,
+            SKILLPATH_BLOCK_MINUTES,
+            LLM_RETRIES,
+            LLM_BREAKER_THRESHOLD,
+            LLM_BREAKER_COOLDOWN_S,
+            LLM_CHAOS,
+        ] {
+            assert!(read.contains(&name.to_owned()), "{name} was not read");
+        }
+    }
+
+    #[test]
     fn invalid_values_name_the_variable() {
         let cases = [
             (LLM_BASE_URL, "api.x.ai"),
@@ -296,6 +473,12 @@ mod tests {
             (LLM_JSON_MODE, "json"),
             (SKILLPATH_BLOCK_MINUTES, "0"),
             (SKILLPATH_BLOCK_MINUTES, "-5"),
+            (LLM_RETRIES, "-1"),
+            (LLM_RETRIES, "1.5"),
+            (LLM_RETRIES, "6"),
+            (LLM_BREAKER_THRESHOLD, "0"),
+            (LLM_BREAKER_COOLDOWN_S, "-3"),
+            (LLM_CHAOS, "ollama"),
         ];
         for (name, value) in cases {
             match config_from(&[(name, value)]) {
