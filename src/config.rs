@@ -158,7 +158,7 @@ impl ChaosMode {
         }
     }
 
-    fn from_name(name: &str) -> Option<Self> {
+    pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "ok" => Some(Self::Ok),
             "timeout" => Some(Self::Timeout),

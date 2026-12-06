@@ -1,12 +1,13 @@
 //! Page models. Templates only see strings and flags.
 
-use super::banner::Status;
+use super::banner::{Status, STALE_NOTICE};
 use super::error::AppError;
 use super::AppState;
+use crate::config::ChaosMode;
 use crate::domain::{
-    gap, is_study_day, missed_day_available, next_block, plan_goal, render_reason, revision_diff,
-    Action, Catalog, GapItem, Goal, Level, Origin, PlanRevision, Profile, RevisionSource, SkillId,
-    StepChange,
+    apply_adjustments, gap, is_study_day, missed_day_available, next_block, plan_goal,
+    render_reason, revision_diff, Action, Catalog, GapItem, Goal, Level, Origin, PlanRevision,
+    Profile, RevisionSource, SkillId, StepChange,
 };
 use askama::Template;
 use axum::http::{header, StatusCode};
@@ -15,6 +16,17 @@ struct Chrome {
     title: String,
     banner: Option<&'static str>,
     notice: Option<String>,
+    demo: Option<DemoControls>,
+}
+
+struct DemoControls {
+    modes: Vec<DemoMode>,
+    hint: &'static str,
+}
+
+struct DemoMode {
+    value: &'static str,
+    selected: &'static str,
 }
 
 pub struct TotalLine {
@@ -65,8 +77,18 @@ struct StepRow {
     action_label: &'static str,
     minutes: u16,
     reason: String,
+    origin: &'static str,
+    from_agent: bool,
     kept: bool,
     blocks: Vec<BlockRow>,
+}
+
+struct ProposalRow {
+    name: String,
+    before: &'static str,
+    after: &'static str,
+    because: String,
+    reason: String,
 }
 
 #[derive(Template)]
@@ -74,6 +96,7 @@ struct StepRow {
 struct TotalsTemplate {
     lines: Vec<TotalLine>,
     saved_minutes: u32,
+    agent_saves: Option<u32>,
 }
 
 #[derive(Template)]
@@ -142,6 +165,7 @@ struct TodayTemplate {
 struct PathTemplate {
     chrome: Chrome,
     has_plan: bool,
+    agent_panel: String,
     totals: String,
     remaining: u32,
     eta: String,
@@ -183,6 +207,19 @@ struct MessageTemplate {
     message: String,
 }
 
+#[derive(Template)]
+#[template(path = "agent_panel.html")]
+struct AgentPanelTemplate {
+    revision_id: u64,
+    action_seconds: u64,
+    show_form: bool,
+    show_message: bool,
+    message: String,
+    show_apply: bool,
+    totals: String,
+    rows: Vec<ProposalRow>,
+}
+
 pub fn home(state: &AppState, notice: Option<&str>) -> Result<Response, AppError> {
     let snap = state.store.snapshot()?;
     if snap.latest().is_some() {
@@ -217,9 +254,32 @@ pub fn gap_page(state: &AppState) -> Result<Response, AppError> {
 }
 
 pub fn path_page(state: &AppState, notice: Option<&str>) -> Result<Response, AppError> {
+    render_path(state, notice, None)
+}
+
+/// The full path page, with a coach message in the panel.
+pub fn path_with_coach(
+    state: &AppState,
+    coach_message: Option<&str>,
+) -> Result<Response, AppError> {
+    let notice = coach_message.filter(|message| *message == STALE_NOTICE);
+    render_path(state, notice, coach_message)
+}
+
+pub fn agent_fragment(state: &AppState, message: Option<&str>) -> Result<Response, AppError> {
+    let body = panel_html(state, message)?;
+    Ok(page(StatusCode::OK, body))
+}
+
+fn render_path(
+    state: &AppState,
+    notice: Option<&str>,
+    coach_message: Option<&str>,
+) -> Result<Response, AppError> {
     let snap = state.store.snapshot()?;
     let chrome = chrome(state, "Path", notice);
     let diff = diff_html(&snap.revisions, &state.catalog)?;
+    let agent_panel = panel_html(state, coach_message)?;
     let body = match snap.latest() {
         Some(latest) => {
             let profile = snap
@@ -241,10 +301,12 @@ pub fn path_page(state: &AppState, notice: Option<&str>) -> Result<Response, App
                     },
                 ],
                 saved_minutes: saved,
+                agent_saves: None,
             })?;
             render(&PathTemplate {
                 chrome,
                 has_plan: true,
+                agent_panel,
                 totals,
                 remaining: latest.plan.remaining_minutes,
                 eta: latest.plan.eta.to_string(),
@@ -260,6 +322,7 @@ pub fn path_page(state: &AppState, notice: Option<&str>) -> Result<Response, App
         None => render(&PathTemplate {
             chrome,
             has_plan: false,
+            agent_panel,
             totals: String::new(),
             remaining: 0,
             eta: String::new(),
@@ -512,6 +575,8 @@ fn step_rows(catalog: &Catalog, steps: &[crate::domain::Step]) -> Vec<StepRow> {
             action_label: action_label(step.action),
             minutes: step.minutes,
             reason: render_reason(&step.reason, catalog),
+            origin: origin_label(step.origin),
+            from_agent: step.origin == Origin::Llm,
             kept: step.kept_from_previous_goal,
             blocks: step
                 .blocks
@@ -563,7 +628,10 @@ fn diff_html(revisions: &[PlanRevision], catalog: &Catalog) -> Result<Option<Str
     let Some(latest) = revisions.last() else {
         return Ok(None);
     };
-    if latest.source != RevisionSource::Replan {
+    if !matches!(
+        latest.source,
+        RevisionSource::Replan | RevisionSource::Agent
+    ) {
         return Ok(None);
     }
     let Some(parent_id) = latest.parent else {
@@ -783,9 +851,135 @@ fn date_text(date: Option<chrono::NaiveDate>) -> String {
 fn chrome(state: &AppState, title: &str, notice: Option<&str>) -> Chrome {
     Chrome {
         title: title.to_owned(),
-        banner: Status::from_config(&state.config).map(Status::text),
+        banner: Status::from_stack(&state.llm).map(Status::text),
         notice: notice.map(str::to_owned),
+        demo: demo_controls(state),
     }
+}
+
+fn demo_controls(state: &AppState) -> Option<DemoControls> {
+    if !state.config.llm.is_configured() {
+        return None;
+    }
+    let current = state.llm.chaos();
+    let modes = [
+        "ok",
+        "timeout",
+        "error",
+        "garbage",
+        "bad_ids",
+        "slow",
+        "unauthorized",
+    ]
+    .into_iter()
+    .map(|value| DemoMode {
+        value,
+        selected: if ChaosMode::from_name(value) == Some(current) {
+            " selected"
+        } else {
+            ""
+        },
+    })
+    .collect();
+    Some(DemoControls {
+        modes,
+        hint: "With the defaults, slow hits the per-call timeout at about 16 s. For a short demo, set LLM_ACTION_TIMEOUT_MS=8000 and keep LLM_TIMEOUT_MS larger.",
+    })
+}
+
+fn panel_html(state: &AppState, message: Option<&str>) -> Result<String, AppError> {
+    let snap = state.store.snapshot()?;
+    let action_seconds = state.config.llm.action_timeout.as_secs();
+    let Some(latest) = snap.latest() else {
+        return render(&AgentPanelTemplate {
+            revision_id: 0,
+            action_seconds,
+            show_form: false,
+            show_message: message.is_some(),
+            message: message.unwrap_or("").to_owned(),
+            show_apply: false,
+            totals: String::new(),
+            rows: Vec::new(),
+        });
+    };
+    let stored = state.stored_proposal()?;
+    let proposal =
+        stored.filter(|item| item.revision_id == latest.id.0 && !item.adjustments.is_empty());
+    let (show_apply, totals, rows) = match (proposal, snap.profile.as_ref()) {
+        (Some(proposal), Some(profile)) => preview(state, latest, profile, &proposal.adjustments)?,
+        _ => (false, String::new(), Vec::new()),
+    };
+    render(&AgentPanelTemplate {
+        revision_id: latest.id.0,
+        action_seconds,
+        show_form: true,
+        show_message: message.is_some(),
+        message: message.unwrap_or("").to_owned(),
+        show_apply,
+        totals,
+        rows,
+    })
+}
+
+fn preview(
+    state: &AppState,
+    latest: &PlanRevision,
+    profile: &Profile,
+    adjustments: &[crate::domain::Adjustment],
+) -> Result<(bool, String, Vec<ProposalRow>), AppError> {
+    let revised = match apply_adjustments(
+        latest,
+        profile,
+        adjustments,
+        &state.catalog,
+        state.config.block_minutes,
+        state.clock.as_ref(),
+    ) {
+        Ok(revision) => revision,
+        Err(_) => return Ok((false, String::new(), Vec::new())),
+    };
+    let goal = goal_of(state, &latest.goal_id)?;
+    let scratch = scratch_minutes(state, profile, goal)?;
+    let rules_total = latest.plan.total_minutes;
+    let agent_total = revised.plan.total_minutes;
+    let totals = render(&TotalsTemplate {
+        lines: vec![
+            TotalLine {
+                label: "From scratch".to_owned(),
+                minutes: scratch,
+            },
+            TotalLine {
+                label: "Your path".to_owned(),
+                minutes: rules_total,
+            },
+            TotalLine {
+                label: "With the agent".to_owned(),
+                minutes: agent_total,
+            },
+        ],
+        saved_minutes: scratch.saturating_sub(rules_total),
+        agent_saves: Some(rules_total.saturating_sub(agent_total)),
+    })?;
+    let rows = adjustments
+        .iter()
+        .map(|adjustment| {
+            let before = latest
+                .plan
+                .steps
+                .iter()
+                .find(|step| step.skill_id == adjustment.skill_id)
+                .map(|step| action_label(step.action))
+                .unwrap_or("Learn");
+            ProposalRow {
+                name: skill_name(&state.catalog, adjustment.skill_id),
+                before,
+                after: action_label(adjustment.action),
+                because: skill_name(&state.catalog, adjustment.because),
+                reason: adjustment.reason.trim().to_owned(),
+            }
+        })
+        .collect();
+    Ok((true, totals, rows))
 }
 
 fn render(template: &impl Template) -> Result<String, AppError> {

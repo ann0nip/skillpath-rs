@@ -6,6 +6,7 @@ use axum::Router;
 use chrono::NaiveDate;
 use learning_path_service::config::Config;
 use learning_path_service::domain::{Catalog, FixedClock, Plan};
+use learning_path_service::llm::LlmStack;
 use learning_path_service::web::{router, AppState, Store};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,12 +33,8 @@ fn test_app_on(dir: &Path, today: NaiveDate) -> Router {
     let catalog = Arc::new(Catalog::from_embedded().expect("catalog"));
     let clock = Arc::new(FixedClock::on(today));
     let store = Store::open(dir).expect("store");
-    router(AppState {
-        config,
-        catalog,
-        clock,
-        store,
-    })
+    let llm = LlmStack::from_config(&config).expect("llm");
+    router(AppState::new(config, catalog, clock, store, llm))
 }
 
 fn get(uri: &str) -> Request<Body> {

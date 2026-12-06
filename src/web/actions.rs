@@ -247,6 +247,7 @@ pub fn update_path(state: &AppState, form: RevisionForm) -> Result<Apply, AppErr
             .goal(latest.goal_id.as_str())
             .ok_or(AppError::UnknownGoal)?
             .clone();
+        // Rules rebuild. A coach change stays only when that step already has finished blocks.
         let revision = replan_goal(&latest, &profile, &goal, &catalog, block, clock.as_ref())?;
         set_profile_goal(memory, goal.id.clone());
         memory

@@ -3,27 +3,31 @@
 //! Step D maps the advisor's notice constants onto [`Status`]. The wording
 //! lives with the advisor, not in the templates.
 
-use crate::config::Config;
+use crate::llm::{LlmStack, NOTICE_BREAKER_OPEN, NOTICE_KEY_REJECTED, NOTICE_NOT_CONFIGURED};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     LlmNotConfigured,
+    KeyRejected,
+    BreakerOpen,
 }
 
 impl Status {
-    pub const LLM_NOT_CONFIGURED: &'static str = crate::llm::NOTICE_NOT_CONFIGURED;
-
     pub fn text(self) -> &'static str {
         match self {
-            Self::LlmNotConfigured => Self::LLM_NOT_CONFIGURED,
+            Self::LlmNotConfigured => NOTICE_NOT_CONFIGURED,
+            Self::KeyRejected => NOTICE_KEY_REJECTED,
+            Self::BreakerOpen => NOTICE_BREAKER_OPEN,
         }
     }
 
-    pub fn from_config(config: &Config) -> Option<Self> {
-        if config.llm.is_configured() {
-            None
-        } else {
-            Some(Self::LlmNotConfigured)
+    /// The banner follows the stack. Wording stays in the advisor constants.
+    pub fn from_stack(stack: &LlmStack) -> Option<Self> {
+        match stack.notice() {
+            Some(NOTICE_NOT_CONFIGURED) => Some(Self::LlmNotConfigured),
+            Some(NOTICE_KEY_REJECTED) => Some(Self::KeyRejected),
+            Some(NOTICE_BREAKER_OPEN) => Some(Self::BreakerOpen),
+            _ => None,
         }
     }
 }

@@ -1,0 +1,30 @@
+<section id="agent-panel">
+  <h2>Path coach</h2>
+  {% if show_form %}
+    <form method="post" action="/path/agent">
+      <input type="hidden" name="revision_id" value="{{ revision_id }}">
+      <button type="submit"
+              hx-post="/path/agent"
+              hx-target="#agent-panel"
+              hx-swap="outerHTML"
+              hx-indicator="#agent-wait"
+              hx-disabled-elt="this">Review my path with the agent</button>
+      <p id="agent-wait" class="htmx-indicator hint">Asking the agent… (up to {{ action_seconds }} s)</p>
+    </form>
+  {% endif %}
+  {% if show_message %}
+    <p class="notice" id="agent-message">{{ message }}</p>
+  {% endif %}
+  {% if show_apply %}
+    {{ totals|safe }}
+    <ul>
+      {% for row in rows %}
+        <li>{{ row.name }}: {{ row.before }} to {{ row.after }}, because {{ row.because }}. {{ row.reason }}</li>
+      {% endfor %}
+    </ul>
+    <form method="post" action="/path/agent/apply">
+      <input type="hidden" name="revision_id" value="{{ revision_id }}">
+      <button type="submit">Apply</button>
+    </form>
+  {% endif %}
+</section>

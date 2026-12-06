@@ -215,11 +215,12 @@ fn poisoned() -> AppError {
 
 fn demo_profile(catalog: &Catalog) -> Result<Profile, AppError> {
     let mut skills = Vec::new();
-    for id in [26, 33, 49, 256, 452] {
+    // Years are for the coach. The rules planner ignores them.
+    for (id, years) in [(26, 8), (33, 6), (49, 5), (256, 8), (452, 4)] {
         skills.push(ProfileSkill {
             skill_id: catalog.skill_id(id).ok_or(AppError::UnknownSkill)?,
             level: Level::Working,
-            years: None,
+            years: Some(years),
             origin: Origin::User,
         });
     }
@@ -346,11 +347,11 @@ mod tests {
         assert_eq!(
             skills,
             vec![
-                (26, Level::Working, Origin::User, None),
-                (33, Level::Working, Origin::User, None),
-                (49, Level::Working, Origin::User, None),
-                (256, Level::Working, Origin::User, None),
-                (452, Level::Working, Origin::User, None),
+                (26, Level::Working, Origin::User, Some(8)),
+                (33, Level::Working, Origin::User, Some(6)),
+                (49, Level::Working, Origin::User, Some(5)),
+                (256, Level::Working, Origin::User, Some(8)),
+                (452, Level::Working, Origin::User, Some(4)),
             ]
         );
         assert_eq!(snap.revisions.len(), 1);
