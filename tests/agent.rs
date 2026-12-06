@@ -148,6 +148,18 @@ fn assert_no_key(body: &str) {
     assert!(!body.contains("test-key"));
 }
 
+fn banner_fragment_has(body: &str, text: &str) -> bool {
+    let Some(at) = body.find("id=\"status-banner\"") else {
+        return false;
+    };
+    let rest = &body[at..];
+    let end = rest
+        .find("</p>")
+        .map(|index| index + at)
+        .unwrap_or(body.len());
+    body[at..end].contains(text)
+}
+
 #[tokio::test]
 async fn a_valid_proposal_applies_as_an_agent_revision() {
     let dir = fresh_dir();
@@ -288,7 +300,8 @@ async fn an_empty_reply_clears_the_proposal() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("This page was out of date, so nothing was changed."));
+    let notice = "This page was out of date, so nothing was changed.";
+    assert_eq!(page.matches(notice).count(), 1);
     assert_eq!(revision_count(&dir), 1);
 }
 
@@ -333,11 +346,13 @@ async fn a_rejected_key_stops_until_chaos_clears_it() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(panel.contains(NOTICE_KEY_REJECTED));
+    assert!(banner_fragment_has(&panel, NOTICE_KEY_REJECTED));
     assert_eq!(script.calls(), 1);
     assert_eq!(revision_count(&dir), 1);
     assert_no_key(&panel);
 
     let next = read(&app, "/path").await;
+    assert!(next.contains("id=\"status-banner\""));
     assert!(next.contains(NOTICE_KEY_REJECTED));
 
     let (status, panel, _) = send(
@@ -442,8 +457,6 @@ async fn an_open_breaker_shares_its_notice() {
         assert!(panel.contains("The provider is unavailable. Try again."));
     }
     assert_eq!(script.calls(), 0);
-    let banner = read(&app, "/path").await;
-    assert!(banner.contains(NOTICE_BREAKER_OPEN));
     let (status, panel, _) = send(
         &app,
         post_partial("/path/agent", &format!("revision_id={id}")),
@@ -451,6 +464,7 @@ async fn an_open_breaker_shares_its_notice() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(panel.contains(NOTICE_BREAKER_OPEN));
+    assert!(banner_fragment_has(&panel, NOTICE_BREAKER_OPEN));
     assert_eq!(revision_count(&dir), 1);
     assert_eq!(script.calls(), 0);
 }
@@ -677,7 +691,11 @@ async fn a_stale_revision_does_not_call_the_model_or_apply() {
 
     let (status, page, _) = send(&app, post("/path/agent/apply", "revision_id=999")).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("This page was out of date, so nothing was changed."));
+    assert_eq!(
+        page.matches("This page was out of date, so nothing was changed.")
+            .count(),
+        1
+    );
     assert_eq!(revision_count(&dir), 1);
     assert_eq!(script.calls(), 0);
 }

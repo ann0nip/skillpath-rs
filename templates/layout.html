@@ -67,6 +67,7 @@
       border-radius: 0.6rem;
     }
     .banner { background: var(--banner); color: var(--banner-ink); }
+    .banner:empty { display: none; }
     main .notice, main .error { margin: 0 0 1rem; }
     .notice { background: #e7f0ec; color: var(--pine); }
     .error { background: #f8e4df; color: #6e2a22; }
@@ -143,9 +144,7 @@
       <a href="/progress">Progress</a>
     </nav>
   </header>
-  {% if let Some(text) = chrome.banner %}
-    <p class="banner" role="status">{{ text }}</p>
-  {% endif %}
+  <p id="status-banner" class="banner" role="status">{% if let Some(text) = chrome.banner %}{{ text }}{% endif %}</p>
   <main>
     {% if let Some(text) = chrome.notice %}
       <p class="notice" role="status">{{ text }}</p>

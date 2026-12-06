@@ -1,6 +1,6 @@
 //! Page models. Templates only see strings and flags.
 
-use super::banner::{Status, STALE_NOTICE};
+use super::banner::Status;
 use super::error::AppError;
 use super::AppState;
 use crate::config::ChaosMode;
@@ -262,13 +262,24 @@ pub fn path_with_coach(
     state: &AppState,
     coach_message: Option<&str>,
 ) -> Result<Response, AppError> {
-    let notice = coach_message.filter(|message| *message == STALE_NOTICE);
-    render_path(state, notice, coach_message)
+    render_path(state, None, coach_message)
 }
 
 pub fn agent_fragment(state: &AppState, message: Option<&str>) -> Result<Response, AppError> {
-    let body = panel_html(state, message)?;
+    let mut body = panel_html(state, message)?;
+    body.push('\n');
+    body.push_str(&status_banner_oob(state));
     Ok(page(StatusCode::OK, body))
+}
+
+/// Out-of-band banner so an htmx panel swap updates the status line too.
+fn status_banner_oob(state: &AppState) -> String {
+    let text = Status::from_stack(&state.llm)
+        .map(Status::text)
+        .unwrap_or("");
+    format!(
+        "<p id=\"status-banner\" class=\"banner\" role=\"status\" hx-swap-oob=\"outerHTML\">{text}</p>"
+    )
 }
 
 fn render_path(
