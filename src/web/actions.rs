@@ -60,8 +60,7 @@ pub async fn create_profile(state: &AppState, form: ProfileForm) -> Result<(), A
     let goal = state
         .catalog
         .goal(&form.goal_id)
-        .ok_or(AppError::UnknownGoal)?
-        .clone();
+        .ok_or(AppError::UnknownGoal)?;
     let availability = availability(form.minutes_per_day, form.days_per_week, form.target_date)?;
     state
         .store
@@ -133,9 +132,6 @@ pub async fn save_availability(
     form: AvailabilityForm,
 ) -> Result<Apply, AppError> {
     let availability = availability(form.minutes_per_day, form.days_per_week, form.target_date)?;
-    let catalog = state.catalog.clone();
-    let block = state.config.block_minutes;
-    let clock = state.clock.clone();
     state
         .store
         .edit(|memory| {
@@ -155,16 +151,23 @@ pub async fn save_availability(
             }
             let profile = memory
                 .profile
-                .clone()
+                .as_ref()
                 .ok_or(AppError::Form("Save a profile first."))?;
-            let Some(latest) = latest(memory) else {
+            let Some(latest) = memory.latest() else {
                 return Err(AppError::Store);
             };
-            let goal = catalog
+            let goal = state
+                .catalog
                 .goal(latest.goal_id.as_str())
-                .ok_or(AppError::UnknownGoal)?
-                .clone();
-            let revision = replan_goal(&latest, &profile, &goal, &catalog, block, clock.as_ref())?;
+                .ok_or(AppError::UnknownGoal)?;
+            let revision = replan_goal(
+                latest,
+                profile,
+                goal,
+                &state.catalog,
+                state.config.block_minutes,
+                state.clock.as_ref(),
+            )?;
             set_profile_goal(memory, goal.id.clone());
             memory
                 .log
@@ -180,11 +183,7 @@ pub async fn set_goal(state: &AppState, form: GoalForm) -> Result<Apply, AppErro
     let goal = state
         .catalog
         .goal(&form.goal_id)
-        .ok_or(AppError::UnknownGoal)?
-        .clone();
-    let catalog = state.catalog.clone();
-    let block = state.config.block_minutes;
-    let clock = state.clock.clone();
+        .ok_or(AppError::UnknownGoal)?;
     state
         .store
         .edit(|memory| {
@@ -198,7 +197,7 @@ pub async fn set_goal(state: &AppState, form: GoalForm) -> Result<Apply, AppErro
             let Some(revision_id) = form.revision_id else {
                 return Err(AppError::Form("Missing revision."));
             };
-            let Some(latest) = latest(memory) else {
+            let Some(latest) = memory.latest() else {
                 return Err(AppError::Store);
             };
             if latest.id.0 != revision_id {
@@ -210,9 +209,16 @@ pub async fn set_goal(state: &AppState, form: GoalForm) -> Result<Apply, AppErro
             }
             let profile = memory
                 .profile
-                .clone()
+                .as_ref()
                 .ok_or(AppError::Form("Save a profile first."))?;
-            let revision = replan_goal(&latest, &profile, &goal, &catalog, block, clock.as_ref())?;
+            let revision = replan_goal(
+                latest,
+                profile,
+                goal,
+                &state.catalog,
+                state.config.block_minutes,
+                state.clock.as_ref(),
+            )?;
             set_profile_goal(memory, goal.id.clone());
             memory
                 .log
@@ -225,9 +231,6 @@ pub async fn set_goal(state: &AppState, form: GoalForm) -> Result<Apply, AppErro
 }
 
 pub async fn build_plan(state: &AppState) -> Result<Apply, AppError> {
-    let catalog = state.catalog.clone();
-    let block = state.config.block_minutes;
-    let clock = state.clock.clone();
     state
         .store
         .edit(|memory| {
@@ -236,13 +239,19 @@ pub async fn build_plan(state: &AppState) -> Result<Apply, AppError> {
             }
             let profile = memory
                 .profile
-                .clone()
+                .as_ref()
                 .ok_or(AppError::Form("Save a profile first."))?;
-            let goal = catalog
+            let goal = state
+                .catalog
                 .goal(profile.goal_id.as_str())
-                .ok_or(AppError::UnknownGoal)?
-                .clone();
-            let revision = initial_revision(&profile, &goal, &catalog, block, clock.as_ref())?;
+                .ok_or(AppError::UnknownGoal)?;
+            let revision = initial_revision(
+                profile,
+                goal,
+                &state.catalog,
+                state.config.block_minutes,
+                state.clock.as_ref(),
+            )?;
             memory.log = Some(RevisionLog::start(revision)?);
             Ok(Apply::Changed)
         })
@@ -250,13 +259,10 @@ pub async fn build_plan(state: &AppState) -> Result<Apply, AppError> {
 }
 
 pub async fn update_path(state: &AppState, form: RevisionForm) -> Result<Apply, AppError> {
-    let catalog = state.catalog.clone();
-    let block = state.config.block_minutes;
-    let clock = state.clock.clone();
     state
         .store
         .edit(|memory| {
-            let Some(latest) = latest(memory) else {
+            let Some(latest) = memory.latest() else {
                 return Err(AppError::Form("Build a path first."));
             };
             if latest.id.0 != form.revision_id {
@@ -264,14 +270,21 @@ pub async fn update_path(state: &AppState, form: RevisionForm) -> Result<Apply, 
             }
             let profile = memory
                 .profile
-                .clone()
+                .as_ref()
                 .ok_or(AppError::Form("Save a profile first."))?;
-            let goal = catalog
+            let goal = state
+                .catalog
                 .goal(latest.goal_id.as_str())
-                .ok_or(AppError::UnknownGoal)?
-                .clone();
+                .ok_or(AppError::UnknownGoal)?;
             // Rules rebuild. A coach change stays only when that step already has finished blocks.
-            let revision = replan_goal(&latest, &profile, &goal, &catalog, block, clock.as_ref())?;
+            let revision = replan_goal(
+                latest,
+                profile,
+                goal,
+                &state.catalog,
+                state.config.block_minutes,
+                state.clock.as_ref(),
+            )?;
             set_profile_goal(memory, goal.id.clone());
             memory
                 .log
@@ -284,11 +297,10 @@ pub async fn update_path(state: &AppState, form: RevisionForm) -> Result<Apply, 
 }
 
 pub async fn mark_done(state: &AppState, form: RevisionForm) -> Result<Apply, AppError> {
-    let clock = state.clock.clone();
     state
         .store
         .edit(|memory| {
-            let Some(latest) = latest(memory) else {
+            let Some(latest) = memory.latest() else {
                 return Err(AppError::Form("Build a path first."));
             };
             if latest.id.0 != form.revision_id {
@@ -296,17 +308,17 @@ pub async fn mark_done(state: &AppState, form: RevisionForm) -> Result<Apply, Ap
             }
             let profile = memory
                 .profile
-                .clone()
+                .as_ref()
                 .ok_or(AppError::Form("Save a profile first."))?;
             let Some(next) = next_block(&latest.plan) else {
                 return Err(AppError::Form("Nothing left to mark done."));
             };
             let revision = complete_block(
-                &latest,
+                latest,
                 next.step.skill_id,
                 next.block.part,
-                &profile,
-                clock.as_ref(),
+                profile,
+                state.clock.as_ref(),
             )?;
             memory
                 .log
@@ -319,11 +331,10 @@ pub async fn mark_done(state: &AppState, form: RevisionForm) -> Result<Apply, Ap
 }
 
 pub async fn cant_today(state: &AppState, form: RevisionForm) -> Result<Apply, AppError> {
-    let clock = state.clock.clone();
     state
         .store
         .edit(|memory| {
-            let Some(latest) = latest(memory) else {
+            let Some(latest) = memory.latest() else {
                 return Err(AppError::Form("Build a path first."));
             };
             if latest.id.0 != form.revision_id {
@@ -331,9 +342,9 @@ pub async fn cant_today(state: &AppState, form: RevisionForm) -> Result<Apply, A
             }
             let profile = memory
                 .profile
-                .clone()
+                .as_ref()
                 .ok_or(AppError::Form("Save a profile first."))?;
-            let revision = replan_missed_day(&latest, &profile, clock.as_ref())?;
+            let revision = replan_missed_day(latest, profile, state.clock.as_ref())?;
             memory
                 .log
                 .as_mut()
@@ -352,10 +363,6 @@ fn picked_skill(state: &AppState, raw: &str) -> Result<crate::domain::SkillId, A
         .catalog
         .skill_id(id)
         .ok_or(AppError::Form("Pick a skill from the list."))
-}
-
-fn latest(memory: &Memory) -> Option<crate::domain::PlanRevision> {
-    memory.log.as_ref()?.latest().cloned()
 }
 
 fn set_profile_goal(memory: &mut Memory, goal_id: crate::domain::GoalId) {
