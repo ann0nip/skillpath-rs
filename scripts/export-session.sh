@@ -203,11 +203,12 @@ claude_session_re = re.compile(session_word + r"_[A-Za-z0-9]{16,}")
 # A Claude project folder name: the repo path with every character that is
 # not a letter or digit written as "-". The whole name goes, so the folders
 # between the home folder and the repo do not show. The account segment may
-# already be <user>. A "-<path>-" left by an older export, with the rest of
-# the name after it, goes too.
+# already be <user>. A "-<path>-" left by an older export goes too when the
+# rest of a name follows it, the shape the scan fails. A bare "-<path>-", as
+# in quoted export code, is kept.
 folder_re = re.compile(
     r"-(?:Users|home)-(?:[A-Za-z0-9._]+|<user>)(?:-[A-Za-z0-9._-]*)?"
-    r"|-<path>-[A-Za-z0-9._-]*"
+    r"|-<path>-[A-Za-z0-9][A-Za-z0-9._-]*"
 )
 # The folder that holds the repo, from lib/local-folder.sh. Off when empty.
 # The rest of a dashed name after it goes too, as in a cut Claude project

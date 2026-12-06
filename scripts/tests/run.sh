@@ -592,8 +592,9 @@ print("session export test: account and SSH redaction ok")
 PY
 
 # macOS temp paths, a Claude Code session id, Claude project folder names and
-# home names that start with an underscore or a dot become placeholders. The
-# values are joined at run time, so this file holds none of them whole.
+# home names that start with an underscore or a dot become placeholders. A
+# bare "-<path>-", as in quoted export code, stays. The values are joined at
+# run time, so this file holds none of them whole.
 private_dir='/private'
 tmp_dir='/tmp'
 var_dir='/var'
@@ -621,6 +622,7 @@ rows = [
     {"case": "session_short", "content": session_head + "_id and " + session_head + "_abc"},
     {"case": "project", "content": "cd ~/.claude/projects/" + project + " && ls"},
     {"case": "project_old", "content": "old " + dashed + "Documents-team-demo/a.jsonl"},
+    {"case": "dashed_bare", "content": "folder_re.sub(\"" + dashed + "\", text) and " + dashed + "\u2026"},
     {"case": "home_underscore", "content": "open " + users + "_" + fake + "/x"},
     {"case": "home_dot", "content": "open " + home + "." + fake + "/y"},
     {"case": "home_placeholder", "content": users + "<name> and " + users + "..."},
@@ -638,11 +640,11 @@ if ! places_log=$("${places_cmd[@]}" 2>&1); then
   printf '%s\n' "$places_log" >&2
   exit 1
 fi
-python3 - "$places_dir/2026-12-06_batch-5_claude.jsonl" "$session_head" "$users_prefix" <<'PY'
+python3 - "$places_dir/2026-12-06_batch-5_claude.jsonl" "$session_head" "$users_prefix" "$dashed_path" <<'PY'
 import json
 import sys
 
-path, session_head, users = sys.argv[1:]
+path, session_head, users, dashed = sys.argv[1:]
 with open(path, encoding="utf-8") as handle:
     rows = {}
     for line in handle:
@@ -657,6 +659,7 @@ expected = {
     "session_short": session_head + "_id and " + session_head + "_abc",
     "project": "cd ~/.claude/projects/<path> && ls",
     "project_old": "old <path>/a.jsonl",
+    "dashed_bare": "folder_re.sub(\"" + dashed + "\", text) and " + dashed + "\u2026",
     "home_underscore": "open <path>",
     "home_dot": "open <path>",
     "home_placeholder": users + "<name> and " + users + "...",
