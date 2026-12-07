@@ -6,7 +6,7 @@ use super::error::AppError;
 use super::AppState;
 use crate::domain::{
     apply_adjustments, can_justify, check_adjustments, Action, Adjustment, AdjustmentProblem,
-    Catalog, Level, Origin, Plan, Profile, SkillId, SkillMeta, Strength, MIN_SOURCE_YEARS,
+    Catalog, Level, Origin, Plan, Profile, SkillId, SkillMeta, Strength,
 };
 use crate::llm::{
     clip, run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task,
@@ -23,12 +23,15 @@ const NOTE_CAP: usize = 120;
 const NOT_ASKED: &str =
     "Nothing to change: no open step has a curated transfer from a skill you know, so the model was not asked.";
 
+/// The years rule (D10) is not stated here. In the coach eval, a line that
+/// stated it cut qwen2.5:7b's demo proposal from 4 steps to 1 and made
+/// mistral's demo replies unusable. The user text offers only sources that
+/// meet the rule, and `check_adjustments` refuses the others.
 const SYSTEM: &str = r#"You are a path coach. Reply with one JSON object only, no markdown.
 {"adjustments":[{"skill_id":1,"action":"review","because_skill_id":2,"reason":"why"}]}
 action is the new action: "review" or "skip".
 Make a step exactly one level cheaper: learn becomes review, or review becomes skip. Never learn to skip. Do not add steps. Do not reorder.
 Only change a step that has a curated transfer from a skill the learner already knows. Cite that source skill as because_skill_id.
-When the profile gives years for that source skill, it needs at least {min_years} years.
 reason is one sentence, at most 200 characters.
 Write reason in your own words about this learner: name their years with the cited skill and why that is enough. Do not copy the transfer note.
 If nothing is justified, reply {"adjustments":[]}."#;
@@ -205,14 +208,9 @@ fn stale() -> CoachOutcome {
     }
 }
 
-/// The system prompt, with the years rule that the checks enforce.
-fn system_prompt() -> String {
-    SYSTEM.replace("{min_years}", &MIN_SOURCE_YEARS.to_string())
-}
-
 fn coach_task(catalog: &Catalog, profile: &Profile, plan: &Plan) -> Task<AgentReply> {
     Task::new(
-        system_prompt(),
+        SYSTEM,
         user_text(catalog, profile, plan),
         AgentReply {
             adjustments: Vec::new(),
@@ -379,7 +377,7 @@ fn level_name(level: Level) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_adjustable_step, system_prompt, user_text, AgentReply, WireAdjustment};
+    use super::{has_adjustable_step, user_text, AgentReply, WireAdjustment};
     use crate::domain::{
         can_justify, plan_goal, Action, AdjustmentProblem, Availability, Catalog, Level, Origin,
         Plan, Profile, ProfileSkill,
@@ -561,18 +559,6 @@ mod tests {
             &demo,
             &rules_plan(&catalog, &demo)
         ));
-    }
-
-    #[test]
-    fn the_system_prompt_states_the_years_rule_the_checks_enforce() {
-        let system = system_prompt();
-        assert!(
-            system.contains(
-                "When the profile gives years for that source skill, it needs at least 2 years."
-            ),
-            "{system}"
-        );
-        assert!(!system.contains("{min_years}"), "{system}");
     }
 
     #[test]
