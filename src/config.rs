@@ -25,8 +25,9 @@ pub const DEFAULT_BASE_URL: &str = "https://api.x.ai/v1";
 pub const DEFAULT_MODEL: &str = "grok-4.20-0309-non-reasoning";
 /// Room for a cold first call to local `qwen2.5:7b`, which took about 9 s.
 pub const DEFAULT_TIMEOUT_MS: u64 = 15_000;
-/// Above the per-call limit times the default two tries (30 s), so a hung call
-/// reports its own timeout. A whole coach action took about 8 s warm, 13 s cold.
+/// Above the per-call limit times the default two tries (30 s), so a hung first
+/// call reports its own timeout. A slow first call and then a hung repair can
+/// still reach this cap. A whole coach action took about 8 s warm, 13 s cold.
 pub const DEFAULT_ACTION_TIMEOUT_MS: u64 = 40_000;
 pub const DEFAULT_TEMPERATURE: f32 = 0.0;
 pub const DEFAULT_RETRIES: u32 = 1;

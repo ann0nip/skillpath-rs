@@ -120,6 +120,9 @@ The model may only make a step one level cheaper (`learn` to `review`, or `revie
 | Hallucinated skill id twice | "The agent named a skill that is not in the catalog. Nothing was changed." | `a_hallucinated_id_twice_is_not_usable` |
 | Chaos `bad_ids` | The same unknown-skill notice. The provider is not called | `chaos_bad_ids_names_an_unknown_skill` |
 | Rule violation (two levels, a started step, no curated transfer, a bad source, a duplicate) | "The reply was not usable." | `adjustments_that_break_the_rules_are_not_usable` |
+| Two-level jump, then a repair that fixes or leaves out the item | The first reply goes back as the model's own turn. The repaired proposal is shown with Apply | `a_two_level_jump_is_repaired_and_the_proposal_shows` |
+| The same two-level jump after the repair | "The reply was not usable." | `the_same_jump_after_the_repair_is_still_not_usable` |
+| A repair that leaves out every item | "The agent found nothing to change." No Apply and no new revision | `a_repair_that_leaves_out_every_item_changes_nothing` |
 
 ## Demo controls
 
