@@ -640,6 +640,33 @@ mod tests {
         }
     }
 
+    /// Rust is known but is not a source of Traits, so its years do not
+    /// matter: the repair says it is not a source.
+    #[test]
+    fn a_new_skill_that_is_not_a_source_is_named_as_not_a_source() {
+        let mut known = learner();
+        known.skills.push(ProfileSkill {
+            skill_id: SkillId(3),
+            level: Level::Working,
+            years: Some(1),
+            origin: Origin::User,
+        });
+        let found = check_adjustments(
+            &sample_plan(),
+            &known,
+            &catalog(),
+            &[change(2, Action::Review, 3, "Rust is not a source")],
+        )
+        .expect_err("not a source");
+        assert_eq!(
+            found,
+            vec![AdjustmentProblem::BecauseNotSource {
+                skill: SkillId(2),
+                because: SkillId(3),
+            }]
+        );
+    }
+
     /// Skill 1 is the only known source of Traits, and it is too new, so
     /// Traits has no source the coach may cite.
     #[test]

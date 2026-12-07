@@ -142,7 +142,7 @@ scripts/check-worklog.sh
 
 CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scripts/check-redaction.sh` plus `scripts/check-worklog.sh` on macOS bash 3.2.
 
-Two checks run outside CI; [docs/eval/](docs/eval/README.md) has the commands and results. A `cargo-mutants` run over the coach and failure-handling files catches 141 of the 153 mutants that compile, and the page explains each of the other 12. The live coach eval, `tests/coach_eval.rs`, is ignored by default. It asks a real model about four profiles and checks every applied proposal against the rules plan.
+Two checks run outside CI; [docs/eval/](docs/eval/README.md) has the commands and results. A `cargo-mutants` run over the coach and failure-handling files catches 149 mutants and misses 12, and the page explains each of the 12. The live coach eval, `tests/coach_eval.rs`, is ignored by default. It asks a real model about four profiles and checks every applied proposal against the rules plan.
 
 ## How the agent was steered
 
@@ -176,7 +176,7 @@ Session logs are under `agent-sessions/`.
 - **PR #12, live call.** A wrong xAI key comes back as HTTP 400, not 401 or 403, so the client did not treat it as a rejected key. A 400 that names the API key now does (`692bc3f`). Review: `agent-sessions/2026-12-05_batch-2b_claude.jsonl`.
 - **Audit 2g, then PR #18.** A read-only audit of `main` rated idiomatic Rust a risk: file writes under a std `RwLock` guard in async handlers, too many clones, and a `ParseError` with neither `Display` nor `Error`. PR #18 is the refactor that followed, one commit per item ([reviews](../../pull/18)). Audit: `agent-sessions/2026-12-06_batch-2g_claude.jsonl`.
 - **Mutation run, batch 2n.** `cargo-mutants` left 44 of 206 mutants alive in the coach and failure-handling files. Most were in the prompt the model sees, which no test read. `1c9dc8c` adds those tests ([docs/eval](docs/eval/README.md)).
-- **Coach eval, batch 2n.** Across 3 local models, no applied proposal broke the plan. With `qwen2.5:7b`, 15 of 20 actions needed the one repair, and the models gave a 1-year learner the same cuts as an 8-year one ([docs/eval](docs/eval/README.md)).
+- **Coach eval, batch 2n.** Across 3 local models, no applied proposal broke the plan. The models gave a learner with one year in each skill the same cuts as the demo profile, so D10 makes two years a rule, and that learner now gets no cuts ([docs/eval](docs/eval/README.md)).
 
 ## Set up with an agent
 
