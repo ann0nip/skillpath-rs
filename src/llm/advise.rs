@@ -234,16 +234,18 @@ where
     };
     match interpret(&first.content, validator) {
         Ok(value) => from_model(value),
-        Err(problems) => {
+        Err(rejection) => {
+            log_rejected("first", &rejection);
             // The first reply goes back as the model's own turn, so the model
             // corrects its answer instead of reading it as quoted data.
-            let repair = LlmRequest::new(system, repair_user(&problems))
+            let repair = LlmRequest::new(system, repair_user(&rejection.problems))
                 .with_turn(user, clip(&first.content, REPLY_CLIP));
             match llm.complete(repair).await {
                 Ok(response) => match interpret(&response.content, validator) {
                     Ok(value) => from_model(value),
-                    Err(problems) => {
-                        let failure = if names_unknown_skill(&problems) {
+                    Err(rejection) => {
+                        log_rejected("repair", &rejection);
+                        let failure = if names_unknown_skill(&rejection.problems) {
                             AdviceFailure::UnknownSkill
                         } else {
                             AdviceFailure::BadReply
@@ -361,20 +363,57 @@ fn from_model<T>(value: T) -> Advice<T> {
     }
 }
 
-fn interpret<T, V>(content: &str, validator: &V) -> Result<T, Vec<RepairIssue>>
+/// Why one reply was not used: the check that failed, and the problems the
+/// repair lists.
+struct Rejection {
+    check: &'static str,
+    problems: Vec<RepairIssue>,
+}
+
+fn interpret<T, V>(content: &str, validator: &V) -> Result<T, Rejection>
 where
     T: DeserializeOwned,
     V: ProposalValidator<T> + ?Sized,
 {
-    let value = parse_json_object(content)
-        .map_err(|err: ParseError| vec![RepairIssue::Other(err.to_string())])?;
+    let value = parse_json_object(content).map_err(|err: ParseError| Rejection {
+        check: parse_check(err),
+        problems: vec![RepairIssue::Other(err.to_string())],
+    })?;
     match validator.validate(&value) {
         Ok(()) => Ok(value),
-        Err(problems) if problems.is_empty() => Err(vec![RepairIssue::Other(
-            "the reply failed validation".to_owned(),
-        )]),
-        Err(problems) => Err(problems),
+        Err(problems) if problems.is_empty() => Err(Rejection {
+            check: "validation",
+            problems: vec![RepairIssue::Other("the reply failed validation".to_owned())],
+        }),
+        Err(problems) => Err(Rejection {
+            check: if names_unknown_skill(&problems) {
+                "unknown_skill"
+            } else {
+                "validation"
+            },
+            problems,
+        }),
     }
+}
+
+fn parse_check(err: ParseError) -> &'static str {
+    match err {
+        ParseError::NoObject => "no_object",
+        ParseError::Invalid => "invalid_json",
+        ParseError::NotObject => "not_object",
+        ParseError::Fields => "fields",
+    }
+}
+
+/// Names the check that rejected a reply. The reply and the problem text are
+/// never logged.
+fn log_rejected(attempt: &'static str, rejection: &Rejection) {
+    tracing::warn!(
+        attempt,
+        check = rejection.check,
+        problems = rejection.problems.len(),
+        "agent reply rejected"
+    );
 }
 
 /// The follow-up after the model's first reply. It may drop an item it cannot
@@ -466,6 +505,68 @@ mod tests {
                 assistant: "{\"id\":9}".to_owned(),
             }]
         );
+    }
+
+    struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_rejected_reply_logs_the_check_but_no_reply_text() {
+        let buffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let sink = std::sync::Arc::clone(&buffer);
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || LogWriter(std::sync::Arc::clone(&sink)))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let marker = "reply-text-marker";
+        let script = ScriptedLlm::steps(vec![
+            Ok(LlmResponse::new(format!("{marker} without an object"))),
+            Ok(LlmResponse::new(format!(
+                "{{\"id\":9,\"note\":\"{marker}\"}}"
+            ))),
+        ]);
+        let advice = run_task(&script, &Allow(4), sample_task(1)).await;
+        assert_eq!(advice.failure, Some(AdviceFailure::BadReply));
+
+        let unknown = ScriptedLlm::always(Ok(LlmResponse::new("{\"id\":9}")));
+        let advice = run_task(&unknown, &RejectUnknown, sample_task(1)).await;
+        assert_eq!(advice.failure, Some(AdviceFailure::UnknownSkill));
+
+        let text = String::from_utf8(
+            buffer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+        )
+        .unwrap_or_default();
+        let rejected: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("agent reply rejected"))
+            .collect();
+        assert_eq!(rejected.len(), 4, "{text}");
+        assert!(rejected[0].contains("first") && rejected[0].contains("no_object"));
+        assert!(rejected[1].contains("repair") && rejected[1].contains("validation"));
+        assert!(rejected[2].contains("first") && rejected[2].contains("unknown_skill"));
+        assert!(rejected[3].contains("repair") && rejected[3].contains("unknown_skill"));
+        for secret in [marker, "unknown id 9", "skill 9 is not in the catalog"] {
+            assert!(!text.contains(secret), "logs contain {secret}");
+        }
     }
 
     #[tokio::test]
