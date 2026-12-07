@@ -275,7 +275,7 @@ async fn the_picked_skill_name_is_saved() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("<option value=\"TypeScript\">"));
+    assert!(body.contains("aria-label=\"Remove TypeScript\""));
     assert!(!body.contains("Pick a skill from the list."));
     let snap = Store::open(&dir).expect("reopen").snapshot().expect("snap");
     let skills = snap.profile.expect("profile").skills;

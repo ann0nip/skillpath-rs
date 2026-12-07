@@ -705,6 +705,16 @@ mod tests {
     }
 
     #[test]
+    fn every_embedded_name_picks_its_own_skill() {
+        // The picker posts names, so each must be unique and must not read as an id.
+        let catalog = Catalog::from_embedded().expect("embedded catalog");
+        for (id, name) in catalog.skills() {
+            assert_eq!(catalog.skill_named(name), Some(id), "{name}");
+            assert!(name.trim().parse::<u32>().is_err(), "{name} reads as an id");
+        }
+    }
+
+    #[test]
     fn skill_id_rejects_an_unknown_number() {
         let catalog = Catalog::from_strs(
             &skill_json(&[(1, "A", None)]),
