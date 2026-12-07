@@ -10,7 +10,8 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use chrono::NaiveDate;
 use learning_path_service::config::{
-    Config, LLM_ACTION_TIMEOUT_MS, LLM_BREAKER_THRESHOLD, LLM_CHAOS, LLM_RETRIES, LLM_TIMEOUT_MS,
+    ChaosMode, Config, LLM_ACTION_TIMEOUT_MS, LLM_BREAKER_THRESHOLD, LLM_CHAOS, LLM_RETRIES,
+    LLM_TIMEOUT_MS,
 };
 use learning_path_service::domain::{Catalog, FixedClock, RevisionSource};
 use learning_path_service::llm::{
@@ -745,7 +746,20 @@ async fn chaos_changes_mode_resets_the_breaker_and_rejects_unknown() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(location.as_deref(), Some("/path"));
 
-    let id = revision_id(&read(&app, "/path").await);
+    let page = read(&app, "/path").await;
+    for mode in ChaosMode::ALL {
+        let selected = if mode == ChaosMode::Error {
+            " selected"
+        } else {
+            ""
+        };
+        let option = format!(
+            "<option value=\"{0}\"{selected}>{0}</option>",
+            mode.as_str()
+        );
+        assert!(page.contains(&option), "{option}");
+    }
+    let id = revision_id(&page);
     for _ in 0..2 {
         let (status, _, _) = send(
             &app,
