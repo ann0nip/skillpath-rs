@@ -23,8 +23,11 @@ pub const SKILLPATH_SEED: &str = "SKILLPATH_SEED";
 pub const DEFAULT_BASE_URL: &str = "https://api.x.ai/v1";
 /// A dated xAI release, so the model does not change under the app.
 pub const DEFAULT_MODEL: &str = "grok-4.20-0309-non-reasoning";
-pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
-pub const DEFAULT_ACTION_TIMEOUT_MS: u64 = 25_000;
+/// Room for a cold first call to local `qwen2.5:7b`, which took about 9 s.
+pub const DEFAULT_TIMEOUT_MS: u64 = 15_000;
+/// Above the per-call limit times the default two tries (30 s), so a hung call
+/// reports its own timeout. A whole coach action took about 8 s warm, 13 s cold.
+pub const DEFAULT_ACTION_TIMEOUT_MS: u64 = 40_000;
 pub const DEFAULT_TEMPERATURE: f32 = 0.0;
 pub const DEFAULT_RETRIES: u32 = 1;
 pub const DEFAULT_BREAKER_THRESHOLD: u32 = 2;
@@ -387,7 +390,7 @@ mod tests {
         assert!(!config.llm.is_configured());
         assert_eq!(config.llm.base_url, DEFAULT_BASE_URL);
         assert_eq!(config.llm.model, DEFAULT_MODEL);
-        assert_eq!(config.llm.timeout, Duration::from_millis(8000));
+        assert_eq!(config.llm.timeout, Duration::from_millis(15_000));
         assert_eq!(
             config.llm.action_timeout,
             Duration::from_millis(DEFAULT_ACTION_TIMEOUT_MS)
@@ -455,6 +458,13 @@ mod tests {
         assert_eq!(config.llm.breaker_threshold, 4);
         assert_eq!(config.llm.breaker_cooldown, Duration::from_secs(0));
         assert_eq!(config.llm.chaos, ChaosMode::Unauthorized);
+    }
+
+    #[test]
+    fn the_default_action_cap_outlasts_every_default_try() {
+        let config = config_from(&[]).unwrap();
+        let tries = config.llm.retries + 1;
+        assert!(config.llm.action_timeout > config.llm.timeout * tries);
     }
 
     #[test]
