@@ -366,8 +366,44 @@ fn from_model<T>(value: T) -> Advice<T> {
 /// Why one reply was not used: the check that failed, and the problems the
 /// repair lists.
 struct Rejection {
-    check: &'static str,
+    check: Check,
     problems: Vec<RepairIssue>,
+}
+
+/// The check that rejected a reply. The log names it; the repair lists the
+/// problems instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Check {
+    NoObject,
+    InvalidJson,
+    NotObject,
+    Fields,
+    UnknownSkill,
+    Validation,
+}
+
+impl Check {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::NoObject => "no_object",
+            Self::InvalidJson => "invalid_json",
+            Self::NotObject => "not_object",
+            Self::Fields => "fields",
+            Self::UnknownSkill => "unknown_skill",
+            Self::Validation => "validation",
+        }
+    }
+}
+
+impl From<ParseError> for Check {
+    fn from(err: ParseError) -> Self {
+        match err {
+            ParseError::NoObject => Self::NoObject,
+            ParseError::Invalid => Self::InvalidJson,
+            ParseError::NotObject => Self::NotObject,
+            ParseError::Fields => Self::Fields,
+        }
+    }
 }
 
 fn interpret<T, V>(content: &str, validator: &V) -> Result<T, Rejection>
@@ -376,32 +412,23 @@ where
     V: ProposalValidator<T> + ?Sized,
 {
     let value = parse_json_object(content).map_err(|err: ParseError| Rejection {
-        check: parse_check(err),
+        check: err.into(),
         problems: vec![RepairIssue::Other(err.to_string())],
     })?;
     match validator.validate(&value) {
         Ok(()) => Ok(value),
         Err(problems) if problems.is_empty() => Err(Rejection {
-            check: "validation",
+            check: Check::Validation,
             problems: vec![RepairIssue::Other("the reply failed validation".to_owned())],
         }),
         Err(problems) => Err(Rejection {
             check: if names_unknown_skill(&problems) {
-                "unknown_skill"
+                Check::UnknownSkill
             } else {
-                "validation"
+                Check::Validation
             },
             problems,
         }),
-    }
-}
-
-fn parse_check(err: ParseError) -> &'static str {
-    match err {
-        ParseError::NoObject => "no_object",
-        ParseError::Invalid => "invalid_json",
-        ParseError::NotObject => "not_object",
-        ParseError::Fields => "fields",
     }
 }
 
@@ -410,7 +437,7 @@ fn parse_check(err: ParseError) -> &'static str {
 fn log_rejected(attempt: &'static str, rejection: &Rejection) {
     tracing::warn!(
         attempt,
-        check = rejection.check,
+        check = rejection.check.as_str(),
         problems = rejection.problems.len(),
         "agent reply rejected"
     );
