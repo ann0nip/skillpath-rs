@@ -179,7 +179,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** A cited skill must be known and, when years are set, have at least 2 (`MIN_SOURCE_YEARS`). Rust refuses a newer source with a repair message that names its years, and the prompt does not offer a step whose only sources are newer. A skill without years is judged by its level, as before.
 - **Why:** In the same eval the model's first reply broke the prompt's own rules in 15 of 20 actions, so only a rule holds. It keeps D8's split: rules decide what may change, and the model explains why.
 - **Agent's role:** Claude Code found the gap with the eval, proposed the rule, and wrote it with tests. The developer chose the 2-year threshold and kept skills without years working as before.
-- **Commits:** `cb2b857`, `eba3da3`
+- **Commits:** `cb2b857`, `eba3da3`, `52b3b15`, `4bfc11b`, `4f6725d`, `3356639`
 
 ---
 
