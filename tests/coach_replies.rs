@@ -62,7 +62,8 @@ async fn send(app: &Router, request: Request<Body>) -> (StatusCode, String) {
     (status, String::from_utf8(bytes.to_vec()).expect("utf-8"))
 }
 
-async fn ask_coach(app: &Router) -> String {
+/// The revision the path page offers to the coach.
+async fn revision_id(app: &Router) -> String {
     let get = Request::builder()
         .uri("/path")
         .body(Body::empty())
@@ -72,12 +73,17 @@ async fn ask_coach(app: &Router) -> String {
     let key = "name=\"revision_id\" value=\"";
     let start = page.find(key).expect("revision field") + key.len();
     let end = start + page[start..].find('"').expect("end");
+    page[start..end].to_owned()
+}
+
+async fn ask_coach(app: &Router) -> String {
+    let revision = revision_id(app).await;
     let post = Request::builder()
         .method("POST")
         .uri("/path/agent")
         .header("content-type", "application/x-www-form-urlencoded")
         .header("hx-request", "true")
-        .body(Body::from(format!("revision_id={}", &page[start..end])))
+        .body(Body::from(format!("revision_id={revision}")))
         .expect("request");
     let (status, panel) = send(app, post).await;
     assert_eq!(status, StatusCode::OK);
@@ -137,5 +143,28 @@ async fn the_same_jump_after_the_repair_is_still_not_usable() {
     assert!(panel.contains("The reply was not usable."), "{panel}");
     assert!(!panel.contains(">Apply</button>"));
     assert_eq!(script.calls(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_repair_that_leaves_out_every_item_changes_nothing() {
+    let dir = fresh_dir();
+    let script = ScriptedLlm::steps(vec![
+        Ok(LlmResponse::new(FIRST)),
+        Ok(LlmResponse::new(r#"{"adjustments":[]}"#)),
+    ]);
+    let app = scripted(&dir, script.clone());
+    let before = revision_id(&app).await;
+
+    let panel = ask_coach(&app).await;
+
+    assert!(
+        panel.contains("The agent found nothing to change."),
+        "{panel}"
+    );
+    assert!(!panel.contains(">Apply</button>"));
+    assert!(!panel.contains("Agent unavailable"));
+    assert_eq!(script.calls(), 2);
+    assert_eq!(revision_id(&app).await, before);
     let _ = std::fs::remove_dir_all(&dir);
 }
