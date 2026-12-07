@@ -145,9 +145,9 @@ CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scrip
 ## How the agent was steered
 
 The developer's home stack is TypeScript (D1 in `.worklog/README.md`).
-They do not write the Rust. A coding agent writes it.
-Claude Code, named in that file for setup, reviews and audits, reviews pull requests against idiomatic Rust and the brief.
-Reviews are posted on GitHub for PRs #2, #4–#7, #10 and #15 onward; earlier ones are in the session logs (`agent-sessions/INDEX.md`).
+They do not write the Rust. Coding agents write it: the Cursor cloud agent wrote batch 1 and the feature batches (PRs #10–#15), and Claude Code wrote S0 (#9) and PRs #16 onward, including the Rust refactor (#18) and the coach fixes (#20).
+Claude Code also reviews pull requests against idiomatic Rust and the brief.
+Reviews are posted on GitHub for PRs #2, #4–#7, #10, #15 and #18–#20; the reviews of #11–#14 are in the session logs (`agent-sessions/INDEX.md`).
 
 Steps arrive as closed briefs.
 `docs/design/DESIGN_v2.md` records each batch as one pull request with a closed brief.
