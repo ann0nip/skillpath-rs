@@ -944,7 +944,7 @@ fn demo_controls(state: &AppState) -> Option<DemoControls> {
     .collect();
     Some(DemoControls {
         modes,
-        hint: "With the defaults, slow hits the per-call timeout at about 16 s. For a short demo, set LLM_ACTION_TIMEOUT_MS=8000 and keep LLM_TIMEOUT_MS larger.",
+        hint: "With the defaults, slow hits the per-call timeout at about 30 s. For a short demo, set LLM_ACTION_TIMEOUT_MS=8000 and keep LLM_TIMEOUT_MS larger, then remove the cap: a real coach reply can need more than 8 s.",
     })
 }
 
