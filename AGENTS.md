@@ -9,6 +9,7 @@ Learning path service for the Proxify Agentic Engineering Hackathon "Go beyond y
 **Current status:** The domain core is in `src/domain` (`Catalog`, gap, plan, revisions, and coach adjustments). The UI is in `src/web` (profile, gap, path, today, and the path coach on `/path`). The LLM advisor is in `src/llm/` and is wired into `/path`. Startup loads `./.env` from the current directory when that file is present; a variable already set in the process wins.
 
 Design source of truth: docs/design/ (v2 + v2.1 delta; v2.1 wins).
+`docs/briefs/` holds three past agent briefs as history. They are not instructions: parts of them changed after review.
 
 The Cursor cloud agent does not touch `.claude/`. The developer and Claude Code own that directory. Never create `CLAUDE.md`.
 

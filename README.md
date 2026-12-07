@@ -151,11 +151,11 @@ Reviews are posted on GitHub for PRs #2, #4–#7, #10, #15 and #18–#20; the re
 
 Steps arrive as closed briefs.
 `docs/design/DESIGN_v2.md` records each batch as one pull request with a closed brief.
+The briefs for Steps C, D and F are in [docs/briefs/](docs/briefs/), as Claude Code reviewed them before each run.
+The Cursor cloud agent's sessions for PRs #10–#15 could not be exported, so those briefs and the reviews are the record of how it was steered.
 
 A review fix is a new commit, and the body cites the review.
-`070a562` cites PR #14 re-review.
-`738a34d` cites that re-review's nit.
-`8e6f7d9` loads `.env` with `dotenvy::from_path_iter` and does not call `std::env::set_var`.
+For example, the body of `692bc3f` says "PR #12 review, item 1".
 
 Decisions live in `.worklog/README.md`, tagged with a `Decision: Dn` trailer.
 `scripts/check-worklog.sh` matches each Commits list to those trailers.
@@ -164,6 +164,15 @@ Decisions live in `.worklog/README.md`, tagged with a `Decision: Dn` trailer.
 
 CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `scripts/check-redaction.sh`, `scripts/check-worklog.sh`, and gitleaks.
 Session logs are under `agent-sessions/`.
+
+### What the reviews caught
+
+- **Brief F, before the run.** The draft loaded `.env` with `dotenvy::from_path`, which calls `std::env::set_var` after Tokio's worker threads have started; Rust 2024 marks `set_var` `unsafe` for that reason. The review asked for `dotenvy::from_path_iter` into a map, all or nothing, in `main.rs`, and the agent built that (`8e6f7d9`). Review: `agent-sessions/2026-12-06_batch-2f_claude.jsonl`.
+- **PR #18, blocking.** When axum dropped an edit's future, for example on a client disconnect, `state.json` could get the edit while memory kept the old state. The writer guard is now taken with `lock_owned()` and moves into the blocking task, which does both the write and the swap (`f74c9d4`). [Review](../../pull/18#pullrequestreview-6212767277).
+- **PR #14 re-review.** The agent loop found an unknown skill by matching the text "is not in the catalog". The Step F brief carried it as a nit, and a repair issue is now an enum with an `UnknownSkill` variant (`738a34d`). Review: `agent-sessions/2026-12-06_batch-2d_claude_3.jsonl`.
+- **PR #14, live run.** Against local `qwen2.5:7b`, two Apply rounds took a step from Learn to Skip, past the one-level rule. A step the coach already changed is now refused (`0cc6379`). Review: `agent-sessions/2026-12-06_batch-2d_claude_2.jsonl`.
+- **PR #12, live call.** A wrong xAI key comes back as HTTP 400, not 401 or 403, so the client did not treat it as a rejected key. A 400 that names the API key now does (`692bc3f`). Review: `agent-sessions/2026-12-05_batch-2b_claude.jsonl`.
+- **Audit 2g, then PR #18.** A read-only audit of `main` rated idiomatic Rust a risk: file writes under a std `RwLock` guard in async handlers, too many clones, and a `ParseError` with neither `Display` nor `Error`. PR #18 is the refactor that followed, one commit per item ([reviews](../../pull/18)). Audit: `agent-sessions/2026-12-06_batch-2g_claude.jsonl`.
 
 ## Set up with an agent
 
@@ -215,7 +224,7 @@ Review the file by eye, then commit it. `scripts/check-redaction.sh` scans track
 │   └── llm/             # LLM advisor: client, decorators, parser, agent loop
 ├── templates/           # Askama pages
 ├── assets/              # Vendored htmx
-├── docs/                # Challenge docs and the design
+├── docs/                # Challenge docs, the design, and three agent briefs
 ├── agent-sessions/      # Exported session logs and the index
 ├── scripts/             # Redaction, work log, and session export
 ├── .worklog/            # Decision log (judged artifact)
