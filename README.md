@@ -84,7 +84,7 @@ LLM_API_KEY=
 
 One capability. On `/path`, "Review my path with the agent" sends the profile skills (id, name, level, and years when they are set) and the adjustable steps of the rules plan (id, name, current action, minutes, and the curated transfer note). It does not send the API key, the saved file, or a step whose only curated transfers come from skills the learner does not know, or knows with fewer than 2 years when years are set.
 
-The model may only make a step one level cheaper (`learn` to `review`, or `review` to `skip`) and must cite that known source skill. A cited skill with years set needs at least 2 of them (D10). Rust checks the reply, allows one repair, then keeps the rules path. A failed call or an unusable reply leaves the plan unchanged and the panel says which failure it was. Nothing is stored until Apply, which records one revision. Re-planning drops an unapplied proposal, and drops an applied coach change unless that step already has finished blocks. The rules path stays on screen the whole time.
+The model may only make a step one level cheaper (`learn` to `review`, or `review` to `skip`) and must cite that known source skill. A cited skill with years set needs at least 2 years (`MIN_SOURCE_YEARS`, D10). When no step can change, the model is not asked. Rust checks the reply, allows one repair, then keeps the rules path. A failed call or an unusable reply leaves the plan unchanged and the panel says which failure it was. Nothing is stored until Apply, which records one revision. Re-planning drops an unapplied proposal, and drops an applied coach change unless that step already has finished blocks. The rules path stays on screen the whole time.
 
 ## Five capabilities
 

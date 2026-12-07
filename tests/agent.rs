@@ -704,6 +704,36 @@ async fn adjustments_that_break_the_rules_are_not_usable() {
     }
 }
 
+/// With one year in each skill, no source can justify a cheaper step, so the
+/// coach answers without a model call.
+#[tokio::test]
+async fn with_no_adjustable_step_the_model_is_not_asked() {
+    let dir = fresh_dir();
+    let script = ScriptedLlm::always(Ok(LlmResponse::new(VALID)));
+    let app = scripted(&dir, script.clone(), &[]);
+    for skill in [26, 33, 49, 256, 452] {
+        let form = format!("skill_id={skill}&level=working&years=1");
+        let (status, _, location) = send(&app, post("/profile/skill", &form)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(location.as_deref(), Some("/profile"));
+    }
+    let before = revision_count(&dir);
+    let id = revision_id(&read(&app, "/path").await);
+    let (status, panel, _) = send(
+        &app,
+        post_partial("/path/agent", &format!("revision_id={id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        panel.contains("Nothing to change: no open step has a curated transfer from a skill you know, so the model was not asked."),
+        "{panel}"
+    );
+    assert!(!panel.contains(">Apply</button>"));
+    assert_eq!(script.calls(), 0);
+    assert_unchanged(&dir, before);
+}
+
 #[tokio::test]
 async fn a_stale_revision_does_not_call_the_model_or_apply() {
     let dir = fresh_dir();

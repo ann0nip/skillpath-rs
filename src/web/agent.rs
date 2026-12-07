@@ -6,7 +6,7 @@ use super::error::AppError;
 use super::AppState;
 use crate::domain::{
     apply_adjustments, can_justify, check_adjustments, Action, Adjustment, AdjustmentProblem,
-    Catalog, Level, Origin, Plan, Profile, SkillId, SkillMeta, Strength,
+    Catalog, Level, Origin, Plan, Profile, SkillId, SkillMeta, Strength, MIN_SOURCE_YEARS,
 };
 use crate::llm::{
     clip, run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task,
@@ -19,11 +19,16 @@ use std::sync::Arc;
 const LIST_CAP: usize = 12;
 const NOTE_CAP: usize = 120;
 
+/// Shown when no step could change, so the model is not called.
+const NOT_ASKED: &str =
+    "Nothing to change: no open step has a curated transfer from a skill you know, so the model was not asked.";
+
 const SYSTEM: &str = r#"You are a path coach. Reply with one JSON object only, no markdown.
 {"adjustments":[{"skill_id":1,"action":"review","because_skill_id":2,"reason":"why"}]}
 action is the new action: "review" or "skip".
 Make a step exactly one level cheaper: learn becomes review, or review becomes skip. Never learn to skip. Do not add steps. Do not reorder.
 Only change a step that has a curated transfer from a skill the learner already knows. Cite that source skill as because_skill_id.
+When the profile gives years for that source skill, it needs at least {min_years} years.
 reason is one sentence, at most 200 characters.
 Write reason in your own words about this learner: name their years with the cited skill and why that is enough. Do not copy the transfer note.
 If nothing is justified, reply {"adjustments":[]}."#;
@@ -89,6 +94,12 @@ pub(super) async fn review(state: &AppState, revision_id: u64) -> Result<CoachOu
     let Some(profile) = snap.profile.as_ref() else {
         return Err(AppError::Form("Save a profile first."));
     };
+    if !has_adjustable_step(&state.catalog, profile, &latest.plan) {
+        state.store_proposal(None)?;
+        return Ok(CoachOutcome {
+            message: Some(NOT_ASKED.to_owned()),
+        });
+    }
     let task = coach_task(&state.catalog, profile, &latest.plan);
     let limits = TaskLimits {
         overall: state.config.llm.action_timeout,
@@ -194,9 +205,14 @@ fn stale() -> CoachOutcome {
     }
 }
 
+/// The system prompt, with the years rule that the checks enforce.
+fn system_prompt() -> String {
+    SYSTEM.replace("{min_years}", &MIN_SOURCE_YEARS.to_string())
+}
+
 fn coach_task(catalog: &Catalog, profile: &Profile, plan: &Plan) -> Task<AgentReply> {
     Task::new(
-        SYSTEM,
+        system_prompt(),
         user_text(catalog, profile, plan),
         AgentReply {
             adjustments: Vec::new(),
@@ -252,6 +268,12 @@ fn user_text(catalog: &Catalog, profile: &Profile, plan: &Plan) -> String {
         let _ = writeln!(text, "- and {hidden} more");
     }
     text
+}
+
+fn has_adjustable_step(catalog: &Catalog, profile: &Profile, plan: &Plan) -> bool {
+    plan.steps
+        .iter()
+        .any(|step| adjustable_note(catalog, profile, step).is_some())
 }
 
 fn adjustable_note(
@@ -357,7 +379,7 @@ fn level_name(level: Level) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{user_text, AgentReply, WireAdjustment};
+    use super::{has_adjustable_step, system_prompt, user_text, AgentReply, WireAdjustment};
     use crate::domain::{
         can_justify, plan_goal, Action, AdjustmentProblem, Availability, Catalog, Level, Origin,
         Plan, Profile, ProfileSkill,
@@ -521,7 +543,8 @@ mod tests {
             .map(|&(id, level, _)| (id, level, Some(1)))
             .collect();
         let profile = learner(&catalog, "rust-backend", &junior);
-        let prompt = user_text(&catalog, &profile, &rules_plan(&catalog, &profile));
+        let plan = rules_plan(&catalog, &profile);
+        let prompt = user_text(&catalog, &profile, &plan);
         assert!(
             prompt.contains("- 26 TypeScript, working, 1 years\n"),
             "{prompt}"
@@ -530,6 +553,26 @@ mod tests {
             prompt.ends_with("\nAdjustable steps:\n- none\n"),
             "{prompt}"
         );
+        assert!(!has_adjustable_step(&catalog, &profile, &plan));
+
+        let demo = learner(&catalog, "rust-backend", DEMO);
+        assert!(has_adjustable_step(
+            &catalog,
+            &demo,
+            &rules_plan(&catalog, &demo)
+        ));
+    }
+
+    #[test]
+    fn the_system_prompt_states_the_years_rule_the_checks_enforce() {
+        let system = system_prompt();
+        assert!(
+            system.contains(
+                "When the profile gives years for that source skill, it needs at least 2 years."
+            ),
+            "{system}"
+        );
+        assert!(!system.contains("{min_years}"), "{system}");
     }
 
     #[test]

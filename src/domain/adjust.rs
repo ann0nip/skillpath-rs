@@ -52,6 +52,10 @@ pub enum AdjustmentProblem {
 
     #[error("skill {0} has no curated transfer from a skill you already know")]
     NoKnownTransfer(SkillId),
+    #[error(
+        "skill {0} has curated transfers only from skills with fewer than {MIN_SOURCE_YEARS} years"
+    )]
+    SourcesTooNew(SkillId),
 
     #[error("skill {0} cannot cite itself")]
     BecauseIsTarget(SkillId),
@@ -192,7 +196,15 @@ fn classify_because(
     }
     let sources = known_sources(meta, profile, skill);
     if sources.is_empty() {
-        problems.push(AdjustmentProblem::NoKnownTransfer(skill));
+        let too_new = meta
+            .transfers_from
+            .iter()
+            .any(|transfer| transfer.from != skill && profile.level(transfer.from).is_known());
+        problems.push(if too_new {
+            AdjustmentProblem::SourcesTooNew(skill)
+        } else {
+            AdjustmentProblem::NoKnownTransfer(skill)
+        });
         return;
     }
     if sources.contains(&because) {
@@ -205,7 +217,6 @@ fn classify_because(
     }
 }
 
-/// Curated transfer sources the learner already knows, excluding the step itself.
 /// The fewest years with a skill that let it justify a cheaper step. A skill
 /// listed without years is judged by its level alone.
 pub const MIN_SOURCE_YEARS: u16 = 2;
@@ -219,6 +230,7 @@ pub fn can_justify(profile: &Profile, source: SkillId) -> bool {
             .is_none_or(|years| years >= MIN_SOURCE_YEARS)
 }
 
+/// Curated transfer sources the learner already knows, excluding the step itself.
 fn known_sources(meta: &SkillMeta, profile: &Profile, target: SkillId) -> Vec<SkillId> {
     let mut sources = Vec::new();
     for transfer in &meta.transfers_from {
@@ -668,9 +680,9 @@ mod tests {
     }
 
     /// Skill 1 is the only known source of Traits, and it is too new, so
-    /// Traits has no source the coach may cite.
+    /// Traits has no source the coach may cite. The repair says why.
     #[test]
-    fn a_step_whose_known_sources_are_too_new_has_no_known_transfer() {
+    fn a_step_whose_known_sources_are_too_new_says_they_are_too_new() {
         let found = check_adjustments(
             &sample_plan(),
             &with_years(learner(), 1, 1),
@@ -678,7 +690,11 @@ mod tests {
             &[change(2, Action::Review, 3, "Rust is not a source")],
         )
         .expect_err("no source");
-        assert_eq!(found, vec![AdjustmentProblem::NoKnownTransfer(SkillId(2))]);
+        assert_eq!(found, vec![AdjustmentProblem::SourcesTooNew(SkillId(2))]);
+        assert_eq!(
+            found[0].to_string(),
+            "skill 2 has curated transfers only from skills with fewer than 2 years"
+        );
     }
 
     #[test]
