@@ -28,7 +28,7 @@ Copy `.env.example` to `.env` (gitignored). The app loads `.env` from the curren
 
 Every setting is read once at startup in `src/main.rs`: a process variable wins, then the same name from `./.env`. `Config` in `src/config.rs` parses that value. An unset or blank variable uses its default, and a bad value stops startup with a message that names the variable.
 
-The compiled defaults for `LLM_BASE_URL` and `LLM_MODEL` are `https://api.x.ai/v1` and `grok-4.20-0309-non-reasoning`. The recorded demo sets the OpenRouter values in [Provider options](#provider-options).
+The compiled defaults for `LLM_BASE_URL` and `LLM_MODEL` are `https://api.x.ai/v1` and `grok-4.20-0309-non-reasoning`. The recorded demo runs on local Ollama `qwen2.5:7b`, with the values in [Provider options](#provider-options).
 
 The LLM stack lives in `src/llm/`. `/path` calls it when you ask the coach to review the path. With no key, no client is built and the status is "LLM not configured, running on rules". An HTTP 401, 403, or a 400 that names an API key is not retried; later calls stop until chaos is changed or the process restarts, and the status is "LLM key rejected, running on rules". The provider's error body is never logged or shown. JSON mode is sent when configured, and replies are parsed either way. Startup still logs whether a key is set. It never logs the key.
 
@@ -58,7 +58,7 @@ Leave `LLM_API_KEY` unset. The banner says "LLM not configured, running on rules
 
 ### Local Ollama
 
-For development and tests. Any non-empty `LLM_API_KEY` is enough when the server does not check it.
+The recorded demo, and the development setup. Any non-empty `LLM_API_KEY` is enough when the server does not check it.
 
 ```bash
 LLM_BASE_URL=http://localhost:11434/v1
@@ -70,7 +70,7 @@ The default limits fit `qwen2.5:7b`. Measured on 2026-12-06 over eight coach act
 
 ### OpenRouter with an xAI model
 
-The recorded demo. Confirm the model id before recording. Put the key in `.env` only.
+Set up for a hosted xAI model (D9), but the video does not use it, and no review or audit made a live call through it. Confirm the model id before you use it. Put the key in `.env` only.
 
 ```bash
 LLM_BASE_URL=https://openrouter.ai/api/v1
