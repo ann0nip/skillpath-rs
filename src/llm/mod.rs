@@ -26,4 +26,4 @@ pub use error::LlmError;
 pub use mock::ScriptedLlm;
 pub use parse::{parse_json_object, ParseError};
 pub use stack::{LlmShared, LlmStack};
-pub use types::{Llm, LlmRequest, LlmResponse};
+pub use types::{Llm, LlmRequest, LlmResponse, Turn};

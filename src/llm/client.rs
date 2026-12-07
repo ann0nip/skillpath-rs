@@ -52,6 +52,16 @@ impl OpenAiCompat {
                 "content": request.system,
             }));
         }
+        for turn in &request.history {
+            messages.push(serde_json::json!({
+                "role": "user",
+                "content": turn.user,
+            }));
+            messages.push(serde_json::json!({
+                "role": "assistant",
+                "content": turn.assistant,
+            }));
+        }
         messages.push(serde_json::json!({
             "role": "user",
             "content": request.user,
@@ -317,6 +327,60 @@ mod tests {
         ] {
             assert!(!text.contains(secret), "logs contain {secret}");
         }
+    }
+
+    fn roles_and_contents(body: &serde_json::Value) -> (Vec<String>, Vec<String>) {
+        let messages = body["messages"].as_array().cloned().unwrap_or_default();
+        let field = |name: &str| {
+            messages
+                .iter()
+                .map(|message| message[name].as_str().unwrap_or_default().to_owned())
+                .collect()
+        };
+        (field("role"), field("content"))
+    }
+
+    #[test]
+    fn an_earlier_turn_is_sent_as_user_then_assistant_before_the_new_message() {
+        let config = Config::from_lookup(|name| match name {
+            LLM_API_KEY => Some("test-key".to_owned()),
+            _ => None,
+        })
+        .unwrap();
+        let client = super::OpenAiCompat::new(&config.llm).unwrap();
+
+        let first = client.body(&LlmRequest::new("system", "propose"));
+        assert_eq!(
+            roles_and_contents(&first),
+            (
+                vec!["system".to_owned(), "user".to_owned()],
+                vec!["system".to_owned(), "propose".to_owned()]
+            )
+        );
+
+        let repair =
+            client.body(&LlmRequest::new("system", "fix it").with_turn("propose", "{\"id\":9}"));
+        assert_eq!(
+            roles_and_contents(&repair),
+            (
+                vec![
+                    "system".to_owned(),
+                    "user".to_owned(),
+                    "assistant".to_owned(),
+                    "user".to_owned()
+                ],
+                vec![
+                    "system".to_owned(),
+                    "propose".to_owned(),
+                    "{\"id\":9}".to_owned(),
+                    "fix it".to_owned()
+                ]
+            )
+        );
+        assert_eq!(
+            repair["response_format"],
+            serde_json::json!({"type": "json_object"})
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
