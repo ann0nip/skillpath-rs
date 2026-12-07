@@ -82,9 +82,9 @@ LLM_API_KEY=
 
 ## What the LLM is for
 
-One capability. On `/path`, "Review my path with the agent" sends the profile skills (id, name, level, and years when they are set) and the adjustable steps of the rules plan (id, name, current action, minutes, and the curated transfer note). It does not send the API key, the saved file, or a step that has no curated transfer from a skill the learner already knows.
+One capability. On `/path`, "Review my path with the agent" sends the profile skills (id, name, level, and years when they are set) and the adjustable steps of the rules plan (id, name, current action, minutes, and the curated transfer note). It does not send the API key, the saved file, or a step whose only curated transfers come from skills the learner does not know, or knows with fewer than 2 years when years are set.
 
-The model may only make a step one level cheaper (`learn` to `review`, or `review` to `skip`) and must cite that known source skill. Rust checks the reply, allows one repair, then keeps the rules path. A failed call or an unusable reply leaves the plan unchanged and the panel says which failure it was. Nothing is stored until Apply, which records one revision. Re-planning drops an unapplied proposal, and drops an applied coach change unless that step already has finished blocks. The rules path stays on screen the whole time.
+The model may only make a step one level cheaper (`learn` to `review`, or `review` to `skip`) and must cite that known source skill. A cited skill with years set needs at least 2 years (`MIN_SOURCE_YEARS`, D10). When no step can change, the model is not asked. Rust checks the reply, allows one repair, then keeps the rules path. A failed call or an unusable reply leaves the plan unchanged and the panel says which failure it was. Nothing is stored until Apply, which records one revision. Re-planning drops an unapplied proposal, and drops an applied coach change unless that step already has finished blocks. The rules path stays on screen the whole time.
 
 ## Five capabilities
 
@@ -142,6 +142,8 @@ scripts/check-worklog.sh
 
 CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scripts/check-redaction.sh` plus `scripts/check-worklog.sh` on macOS bash 3.2.
 
+Two checks run outside CI; [docs/eval/](docs/eval/README.md) has the commands and results. A `cargo-mutants` run over the coach and failure-handling files catches 154 mutants and misses 12, and the page explains each of the 12. The live coach eval, `tests/coach_eval.rs`, is ignored by default. It asks a real model about four profiles and checks every applied proposal against the rules plan and the skill it cites.
+
 ## How the agent was steered
 
 The developer's home stack is TypeScript (D1 in `.worklog/README.md`).
@@ -173,6 +175,9 @@ Session logs are under `agent-sessions/`.
 - **PR #14, live run.** Against local `qwen2.5:7b`, two Apply rounds took a step from Learn to Skip, past the one-level rule. A step the coach already changed is now refused (`0cc6379`). Review: `agent-sessions/2026-12-06_batch-2d_claude_2.jsonl`.
 - **PR #12, live call.** A wrong xAI key comes back as HTTP 400, not 401 or 403, so the client did not treat it as a rejected key. A 400 that names the API key now does (`692bc3f`). Review: `agent-sessions/2026-12-05_batch-2b_claude.jsonl`.
 - **Audit 2g, then PR #18.** A read-only audit of `main` rated idiomatic Rust a risk: file writes under a std `RwLock` guard in async handlers, too many clones, and a `ParseError` with neither `Display` nor `Error`. PR #18 is the refactor that followed, one commit per item ([reviews](../../pull/18)). Audit: `agent-sessions/2026-12-06_batch-2g_claude.jsonl`.
+- **Mutation run, batch 2n.** `cargo-mutants` left 44 of 206 mutants alive in the coach and failure-handling files. Most were in the prompt the model sees, which no test read. `1c9dc8c` adds those tests ([docs/eval](docs/eval/README.md)).
+- **Coach eval, batch 2n.** Across 3 local models, no applied proposal broke the plan. The models gave a learner with one year in each skill the same cuts as the demo profile, so D10 makes two years a rule, and that learner now gets no cuts ([docs/eval](docs/eval/README.md)).
+- **PR #24, before merge.** The coach still called the model when no step could change; in the eval, 25 of those 30 runs failed or needed a repair. The model is now asked only when a step can change (`52b3b15`). A nit asked to state the years rule in the system prompt; the eval showed it cut the demo proposal from 4 steps to 1, so it was taken out again (`4f6725d`).
 
 ## Set up with an agent
 
@@ -224,7 +229,8 @@ Review the file by eye, then commit it. `scripts/check-redaction.sh` scans track
 │   └── llm/             # LLM advisor: client, decorators, parser, agent loop
 ├── templates/           # Askama pages
 ├── assets/              # Vendored htmx
-├── docs/                # Challenge docs, the design, and three agent briefs
+├── tests/               # Page, agent, and LLM failure tests; the ignored live coach eval
+├── docs/                # Challenge docs, the design, three agent briefs, and the eval results
 ├── agent-sessions/      # Exported session logs and the index
 ├── scripts/             # Redaction, work log, and session export
 ├── .worklog/            # Decision log (judged artifact)

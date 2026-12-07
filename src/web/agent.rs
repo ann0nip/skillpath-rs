@@ -5,8 +5,8 @@ use super::banner::STALE_NOTICE;
 use super::error::AppError;
 use super::AppState;
 use crate::domain::{
-    apply_adjustments, check_adjustments, Action, Adjustment, AdjustmentProblem, Catalog, Level,
-    Origin, Plan, Profile, SkillId, SkillMeta, Strength,
+    apply_adjustments, can_justify, check_adjustments, Action, Adjustment, AdjustmentProblem,
+    Catalog, Level, Origin, Plan, Profile, SkillId, SkillMeta, Strength,
 };
 use crate::llm::{
     clip, run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task,
@@ -19,6 +19,14 @@ use std::sync::Arc;
 const LIST_CAP: usize = 12;
 const NOTE_CAP: usize = 120;
 
+/// Shown when no step could change, so the model is not called.
+const NOT_ASKED: &str =
+    "Nothing to change: no open step has a curated transfer from a skill you know, so the model was not asked.";
+
+/// The years rule (D10) is not stated here. In the coach eval, a line that
+/// stated it cut qwen2.5:7b's demo proposal from 4 steps to 1 and made
+/// mistral's demo replies unusable. The user text offers only sources that
+/// meet the rule, and `check_adjustments` refuses the others.
 const SYSTEM: &str = r#"You are a path coach. Reply with one JSON object only, no markdown.
 {"adjustments":[{"skill_id":1,"action":"review","because_skill_id":2,"reason":"why"}]}
 action is the new action: "review" or "skip".
@@ -89,6 +97,12 @@ pub(super) async fn review(state: &AppState, revision_id: u64) -> Result<CoachOu
     let Some(profile) = snap.profile.as_ref() else {
         return Err(AppError::Form("Save a profile first."));
     };
+    if !has_adjustable_step(&state.catalog, profile, &latest.plan) {
+        state.store_proposal(None)?;
+        return Ok(CoachOutcome {
+            message: Some(NOT_ASKED.to_owned()),
+        });
+    }
     let task = coach_task(&state.catalog, profile, &latest.plan);
     let limits = TaskLimits {
         overall: state.config.llm.action_timeout,
@@ -254,6 +268,12 @@ fn user_text(catalog: &Catalog, profile: &Profile, plan: &Plan) -> String {
     text
 }
 
+fn has_adjustable_step(catalog: &Catalog, profile: &Profile, plan: &Plan) -> bool {
+    plan.steps
+        .iter()
+        .any(|step| adjustable_note(catalog, profile, step).is_some())
+}
+
 fn adjustable_note(
     catalog: &Catalog,
     profile: &Profile,
@@ -286,7 +306,7 @@ fn transfer_note(
 ) -> String {
     let mut notes = Vec::new();
     for transfer in &meta.transfers_from {
-        if transfer.from == target || !profile.level(transfer.from).is_known() {
+        if transfer.from == target || !can_justify(profile, transfer.from) {
             continue;
         }
         let name = catalog.skill_name(transfer.from).unwrap_or("a known skill");
@@ -357,9 +377,300 @@ fn level_name(level: Level) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentReply, WireAdjustment};
-    use crate::domain::AdjustmentProblem;
+    use super::{has_adjustable_step, user_text, AgentReply, WireAdjustment};
+    use crate::domain::{
+        can_justify, plan_goal, Action, AdjustmentProblem, Availability, Catalog, Level, Origin,
+        Plan, Profile, ProfileSkill,
+    };
     use crate::llm::RepairIssue;
+    use chrono::NaiveDate;
+    use std::num::NonZeroU16;
+
+    const DEMO: &[(u32, Level, Option<u16>)] = &[
+        (26, Level::Working, Some(8)),
+        (33, Level::Working, Some(6)),
+        (49, Level::Working, Some(5)),
+        (256, Level::Working, Some(8)),
+        (452, Level::Working, Some(4)),
+    ];
+
+    fn embedded() -> Catalog {
+        Catalog::from_embedded().expect("catalog")
+    }
+
+    fn learner(catalog: &Catalog, goal: &str, skills: &[(u32, Level, Option<u16>)]) -> Profile {
+        Profile {
+            skills: skills
+                .iter()
+                .map(|&(id, level, years)| ProfileSkill {
+                    skill_id: catalog.skill_id(id).expect("skill"),
+                    level,
+                    years,
+                    origin: Origin::User,
+                })
+                .collect(),
+            availability: Availability {
+                minutes_per_day: 60,
+                days_per_week: 5,
+                target_date: None,
+            },
+            goal_id: catalog.goal(goal).expect("goal").id.clone(),
+        }
+    }
+
+    fn rules_plan(catalog: &Catalog, profile: &Profile) -> Plan {
+        let goal = catalog.goal(profile.goal_id.as_str()).expect("goal");
+        plan_goal(
+            profile,
+            goal,
+            catalog,
+            NonZeroU16::new(20).expect("block"),
+            NaiveDate::from_ymd_opt(2026, 12, 7).expect("date"),
+        )
+        .expect("plan")
+    }
+
+    /// The lines under "Adjustable steps:".
+    fn adjustable_lines(prompt: &str) -> Vec<&str> {
+        prompt
+            .split_once("Adjustable steps:\n")
+            .expect("adjustable section")
+            .1
+            .lines()
+            .collect()
+    }
+
+    fn listed(prompt: &str, id: u32) -> bool {
+        let prefix = format!("- {id} ");
+        adjustable_lines(prompt)
+            .iter()
+            .any(|line| line.starts_with(&prefix))
+    }
+
+    #[test]
+    fn the_prompt_lists_each_skill_with_its_level_and_years() {
+        let catalog = embedded();
+        let profile = learner(
+            &catalog,
+            "rust-backend",
+            &[(26, Level::Working, Some(8)), (33, Level::Fluent, None)],
+        );
+        let prompt = user_text(&catalog, &profile, &rules_plan(&catalog, &profile));
+        assert!(
+            prompt.starts_with(
+                "Profile:\n- 26 TypeScript, working, 8 years\n- 33 Node.js, fluent\n\n"
+            ),
+            "{prompt}"
+        );
+        assert!(!prompt.contains(" more\n"), "{prompt}");
+    }
+
+    #[test]
+    fn the_prompt_offers_only_open_steps_with_a_known_curated_transfer() {
+        let catalog = embedded();
+        let profile = learner(&catalog, "rust-backend", DEMO);
+        let plan = rules_plan(&catalog, &profile);
+        let prompt = user_text(&catalog, &profile, &plan);
+        let mut offered = 0;
+        for step in &plan.steps {
+            let meta = catalog.meta(step.skill_id).expect("meta");
+            let known_transfer = meta.transfers_from.iter().any(|transfer| {
+                transfer.from != step.skill_id && can_justify(&profile, transfer.from)
+            });
+            let open = matches!(step.action, Action::Learn | Action::Review);
+            let id = step.skill_id.get();
+            assert_eq!(
+                listed(&prompt, id),
+                known_transfer && open,
+                "{id}:\n{prompt}"
+            );
+            offered += usize::from(known_transfer && open);
+        }
+        assert!(offered >= 4, "{prompt}");
+        assert!(offered < plan.steps.len(), "{prompt}");
+        assert!(
+            prompt.contains(
+                "transfer from 26 TypeScript (partial): Interfaces and generics map onto traits only in part"
+            ),
+            "{prompt}"
+        );
+        assert!(!prompt.contains(" more\n"), "{prompt}");
+    }
+
+    #[test]
+    fn steps_the_coach_may_not_change_are_left_out_of_the_prompt() {
+        let catalog = embedded();
+        let profile = learner(&catalog, "rust-backend", DEMO);
+        let plan = rules_plan(&catalog, &profile);
+        let before = user_text(&catalog, &profile, &plan);
+        let offered: Vec<u32> = plan
+            .steps
+            .iter()
+            .map(|step| step.skill_id.get())
+            .filter(|id| listed(&before, *id))
+            .collect();
+        assert!(offered.len() >= 5, "{before}");
+
+        let mut changed = plan.clone();
+        for step in &mut changed.steps {
+            let id = step.skill_id.get();
+            if id == offered[0] {
+                step.origin = Origin::Llm;
+            } else if id == offered[1] {
+                step.done_blocks = 1;
+            } else if id == offered[2] {
+                step.kept_from_previous_goal = true;
+            } else if id == offered[3] {
+                step.action = Action::Skip;
+            }
+        }
+        let after = user_text(&catalog, &profile, &changed);
+        for id in &offered[..4] {
+            assert!(!listed(&after, *id), "{id}:\n{after}");
+        }
+        for id in &offered[4..] {
+            assert!(listed(&after, *id), "{id}:\n{after}");
+        }
+    }
+
+    #[test]
+    fn a_learner_with_one_year_in_each_source_is_offered_no_step() {
+        let catalog = embedded();
+        let junior: Vec<(u32, Level, Option<u16>)> = DEMO
+            .iter()
+            .map(|&(id, level, _)| (id, level, Some(1)))
+            .collect();
+        let profile = learner(&catalog, "rust-backend", &junior);
+        let plan = rules_plan(&catalog, &profile);
+        let prompt = user_text(&catalog, &profile, &plan);
+        assert!(
+            prompt.contains("- 26 TypeScript, working, 1 years\n"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.ends_with("\nAdjustable steps:\n- none\n"),
+            "{prompt}"
+        );
+        assert!(!has_adjustable_step(&catalog, &profile, &plan));
+
+        let demo = learner(&catalog, "rust-backend", DEMO);
+        assert!(has_adjustable_step(
+            &catalog,
+            &demo,
+            &rules_plan(&catalog, &demo)
+        ));
+    }
+
+    #[test]
+    fn a_profile_with_no_curated_transfer_offers_no_step() {
+        let catalog = embedded();
+        let profile = learner(
+            &catalog,
+            "rust-backend",
+            &[(75, Level::Working, Some(6)), (92, Level::Working, Some(5))],
+        );
+        let prompt = user_text(&catalog, &profile, &rules_plan(&catalog, &profile));
+        assert!(
+            prompt.ends_with("\nAdjustable steps:\n- none\n"),
+            "{prompt}"
+        );
+    }
+
+    /// Skill 1 is known. Skill 2 is known below the goal and lists itself,
+    /// skill 1, and the unknown skill 4 as sources. Skills 101 to 114 each
+    /// transfer from skill 1. Skills 201 to 213 only pad the profile.
+    fn wide_catalog() -> Catalog {
+        let mut skills = vec![
+            r#"{"id":1,"name":"One","parent_id":null}"#.to_owned(),
+            r#"{"id":2,"name":"Two","parent_id":null}"#.to_owned(),
+            r#"{"id":4,"name":"Four","parent_id":null}"#.to_owned(),
+        ];
+        let mut meta = vec![r#"{"id":2,"minutes":60,"requires":[],"transfers_from":[
+                {"from":2,"strength":"full","why":"itself"},
+                {"from":1,"strength":"partial","why":"one carries over"},
+                {"from":4,"strength":"partial","why":"four carries over"}]}"#
+            .to_owned()];
+        let mut required = vec![r#"{"skill_id":2,"level":"fluent"}"#.to_owned()];
+        for id in 101..=114 {
+            skills.push(format!(
+                r#"{{"id":{id},"name":"Target {id}","parent_id":null}}"#
+            ));
+            meta.push(format!(
+                r#"{{"id":{id},"minutes":60,"requires":[],"transfers_from":[{{"from":1,"strength":"partial","why":"one carries over"}}]}}"#
+            ));
+            required.push(format!(r#"{{"skill_id":{id},"level":"working"}}"#));
+        }
+        for id in 201..=213 {
+            skills.push(format!(
+                r#"{{"id":{id},"name":"Pad {id}","parent_id":null}}"#
+            ));
+        }
+        Catalog::from_strs(
+            &format!("[{}]", skills.join(",")),
+            &format!("[{}]", meta.join(",")),
+            &format!(
+                r#"[{{"id":"g","name":"G","required":[{}]}}]"#,
+                required.join(",")
+            ),
+        )
+        .expect("catalog")
+    }
+
+    #[test]
+    fn a_transfer_note_names_only_known_sources_other_than_the_step() {
+        let catalog = wide_catalog();
+        let profile = learner(
+            &catalog,
+            "g",
+            &[(1, Level::Working, None), (2, Level::Working, None)],
+        );
+        let prompt = user_text(&catalog, &profile, &rules_plan(&catalog, &profile));
+        let line = adjustable_lines(&prompt)
+            .into_iter()
+            .find(|line| line.starts_with("- 2 "))
+            .expect("step 2 is offered");
+        assert!(
+            line.ends_with("transfer from 1 One (partial): one carries over"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_source_with_too_few_years_is_left_out_of_the_note() {
+        let catalog = wide_catalog();
+        let profile = learner(
+            &catalog,
+            "g",
+            &[(1, Level::Working, Some(1)), (4, Level::Working, Some(5))],
+        );
+        let prompt = user_text(&catalog, &profile, &rules_plan(&catalog, &profile));
+        let lines = adjustable_lines(&prompt);
+        assert_eq!(lines.len(), 1, "{prompt}");
+        assert!(lines[0].starts_with("- 2 Two, "), "{prompt}");
+        assert!(
+            lines[0].ends_with("transfer from 4 Four (partial): four carries over"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
+    fn long_lists_are_cut_at_twelve_with_a_count() {
+        let catalog = wide_catalog();
+        let mut skills = vec![(1, Level::Working, None)];
+        skills.extend((201..=213).map(|id| (id, Level::Working, None)));
+        let profile = learner(&catalog, "g", &skills);
+        let prompt = user_text(&catalog, &profile, &rules_plan(&catalog, &profile));
+        let (profile_part, steps_part) = prompt
+            .split_once("\nAdjustable steps:\n")
+            .expect("sections");
+        let profile_lines: Vec<&str> = profile_part.lines().skip(1).collect();
+        assert_eq!(profile_lines.len(), 13, "{prompt}");
+        assert_eq!(profile_lines[12], "- and 2 more", "{prompt}");
+        // Steps 2 and 101 to 114 all transfer from skill 1: 15 offered.
+        let step_lines: Vec<&str> = steps_part.lines().collect();
+        assert_eq!(step_lines.len(), 13, "{prompt}");
+        assert_eq!(step_lines[12], "- and 3 more", "{prompt}");
+    }
 
     #[test]
     fn an_unknown_skill_reads_like_not_in_catalog() {

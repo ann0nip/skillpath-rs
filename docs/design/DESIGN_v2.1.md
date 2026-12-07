@@ -37,6 +37,8 @@
      `Catalog` at startup, plus a unit test that the embedded data validates; `Catalog::from_strs` for
      test data. No file paths in error messages.
    - Four levels; years are informational only (unless the starter kit defines levels).
+     D10 (`.worklog/README.md`) replaces this for the coach: a cited source skill with years set needs
+     at least 2 years. The planner still ignores years.
    - Today view is home when a plan exists; otherwise `/` goes to onboarding.
 10. **§8 Clippy:** `clippy.toml` with `allow-unwrap-in-tests = true` and `allow-expect-in-tests = true`;
     `#![warn(clippy::unwrap_used, clippy::expect_used)]`, enforced by `-D warnings`.
