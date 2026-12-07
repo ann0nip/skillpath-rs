@@ -153,6 +153,30 @@ pub enum ChaosMode {
 }
 
 impl ChaosMode {
+    /// Every mode, in the order the Demo controls list them.
+    pub const ALL: [Self; 7] = [
+        Self::Ok,
+        Self::Timeout,
+        Self::Error,
+        Self::Garbage,
+        Self::BadIds,
+        Self::Slow,
+        Self::Unauthorized,
+    ];
+
+    /// The name `LLM_CHAOS` and `POST /dev/chaos` accept.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Timeout => "timeout",
+            Self::Error => "error",
+            Self::Garbage => "garbage",
+            Self::BadIds => "bad_ids",
+            Self::Slow => "slow",
+            Self::Unauthorized => "unauthorized",
+        }
+    }
+
     pub fn as_u8(self) -> u8 {
         self as u8
     }
@@ -175,16 +199,10 @@ impl FromStr for ChaosMode {
     type Err = UnknownName;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
-        match name {
-            "ok" => Ok(Self::Ok),
-            "timeout" => Ok(Self::Timeout),
-            "error" => Ok(Self::Error),
-            "garbage" => Ok(Self::Garbage),
-            "bad_ids" => Ok(Self::BadIds),
-            "slow" => Ok(Self::Slow),
-            "unauthorized" => Ok(Self::Unauthorized),
-            _ => Err(UnknownName),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.as_str() == name)
+            .ok_or(UnknownName)
     }
 }
 
@@ -459,6 +477,16 @@ mod tests {
         assert_eq!(config.llm.breaker_threshold, 4);
         assert_eq!(config.llm.breaker_cooldown, Duration::from_secs(0));
         assert_eq!(config.llm.chaos, ChaosMode::Unauthorized);
+    }
+
+    #[test]
+    fn every_chaos_mode_name_parses_back_to_its_mode() {
+        for (index, mode) in ChaosMode::ALL.into_iter().enumerate() {
+            assert_eq!(mode.as_str().parse::<ChaosMode>(), Ok(mode));
+            assert_eq!(usize::from(mode.as_u8()), index);
+            assert_eq!(ChaosMode::from_u8(mode.as_u8()), mode);
+        }
+        assert_eq!("Slow".parse::<ChaosMode>(), Err(UnknownName));
     }
 
     #[test]

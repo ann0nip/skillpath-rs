@@ -5,6 +5,8 @@
 
 > Note, 2026-12-06: Ollama was dropped as a supported and tested provider. The client stays OpenAI-compatible, so a local OpenAI-compatible endpoint works by configuration only. `LLM_API_KEY` must be set to any value, because an empty key builds no client, and `LLM_MODEL` must be set. Raise `LLM_TIMEOUT_MS` for a large model. Items 7 and 8 below are unchanged.
 
+> Note, 2026-12-07: D8 and D9 in `.worklog/README.md` supersede the note above. Local Ollama `qwen2.5:7b` is supported again as the path coach's demo model, and the video uses it. D9's OpenRouter setup is not used for the video.
+
 1. **§12 Stretch order:** objective + doc link → `proptest` → block-length UI → adaptive interview.
    Build the interview only after 3b is merged and the video rehearsal is done, and only as an LLM-free
    micro version: a fixed multiple-choice bank, one question per claimed Working/Fluent skill, and a wrong

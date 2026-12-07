@@ -10,7 +10,7 @@ Rust, axum 0.8, askama 0.14, and htmx. Rust gives typed errors (`Result` and `th
 
 ## Run locally
 
-Rust 1.85 or newer ([rustup](https://rustup.rs/)). That is the minimum the current dependency tree builds with.
+Rust 1.85 or newer ([rustup](https://rustup.rs/)). That is the minimum the current dependency tree builds with. `rust-toolchain.toml` pins 1.85.0, so rustup builds this repo with that version whatever your default is.
 
 ```bash
 # Rules only. Loads var/ when it already exists.
@@ -28,7 +28,7 @@ Copy `.env.example` to `.env` (gitignored). The app loads `.env` from the curren
 
 Every setting is read once at startup in `src/main.rs`: a process variable wins, then the same name from `./.env`. `Config` in `src/config.rs` parses that value. An unset or blank variable uses its default, and a bad value stops startup with a message that names the variable.
 
-The compiled defaults for `LLM_BASE_URL` and `LLM_MODEL` are `https://api.x.ai/v1` and `grok-4.20-0309-non-reasoning`. The recorded demo sets the OpenRouter values in [Provider options](#provider-options).
+The compiled defaults for `LLM_BASE_URL` and `LLM_MODEL` are `https://api.x.ai/v1` and `grok-4.20-0309-non-reasoning`. The recorded demo runs on local Ollama `qwen2.5:7b`, with the values in [Provider options](#provider-options).
 
 The LLM stack lives in `src/llm/`. `/path` calls it when you ask the coach to review the path. With no key, no client is built and the status is "LLM not configured, running on rules". An HTTP 401, 403, or a 400 that names an API key is not retried; later calls stop until chaos is changed or the process restarts, and the status is "LLM key rejected, running on rules". The provider's error body is never logged or shown. JSON mode is sent when configured, and replies are parsed either way. Startup still logs whether a key is set. It never logs the key.
 
@@ -58,7 +58,7 @@ Leave `LLM_API_KEY` unset. The banner says "LLM not configured, running on rules
 
 ### Local Ollama
 
-For development and tests. Any non-empty `LLM_API_KEY` is enough when the server does not check it.
+The recorded demo, and the development setup. Any non-empty `LLM_API_KEY` is enough when the server does not check it.
 
 ```bash
 LLM_BASE_URL=http://localhost:11434/v1
@@ -70,7 +70,7 @@ The default limits fit `qwen2.5:7b`. Measured on 2026-12-06 over eight coach act
 
 ### OpenRouter with an xAI model
 
-The recorded demo. Confirm the model id before recording. Put the key in `.env` only.
+Set up for a hosted xAI model (D9), but the video does not use it, and no review or audit made a live call through it. Confirm the model id before you use it. Put the key in `.env` only.
 
 ```bash
 LLM_BASE_URL=https://openrouter.ai/api/v1
@@ -94,7 +94,7 @@ The model may only make a step one level cheaper (`learn` to `review`, or `revie
 4. **Progress.** `GET /` is Today when a plan exists, and profile setup otherwise. `GET /progress`, `GET /today/start`, `POST /today/done`, `POST /today/cant`. `templates/today.html`, `templates/progress.html`. Update my path, a goal change, and an availability change rebuild from the rules and drop an applied coach change unless that step already has finished blocks.
 5. **Agent feature, with failure handling.** `POST /path/agent`, `POST /path/agent/apply`. `src/web/agent.rs`, `src/domain/adjust.rs`, `src/llm/`.
 
-`GET /health` returns `{"status":"healthy","service":"learning_path_service"}`.
+`GET /health` returns `{"service":"learning_path_service","status":"healthy"}`.
 
 ## LLM failure tests
 
@@ -145,9 +145,9 @@ CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scrip
 ## How the agent was steered
 
 The developer's home stack is TypeScript (D1 in `.worklog/README.md`).
-They do not write the Rust. A coding agent writes it.
-Claude Code, named in that file for setup, reviews and audits, reviews pull requests against idiomatic Rust and the brief.
-Reviews are posted on GitHub for PRs #2, #4–#7, #10 and #15 onward; earlier ones are in the session logs (`agent-sessions/INDEX.md`).
+They do not write the Rust. Coding agents write it: the Cursor cloud agent wrote batch 1 and the feature batches (PRs #10–#15), and Claude Code wrote S0 (#9) and PRs #16 onward, including the Rust refactor (#18) and the coach fixes (#20).
+Claude Code also reviews pull requests against idiomatic Rust and the brief.
+Reviews are posted on GitHub for PRs #2, #4–#7, #10, #15 and #18–#20; the reviews of #11–#14 are in the session logs (`agent-sessions/INDEX.md`).
 
 Steps arrive as closed briefs.
 `docs/design/DESIGN_v2.md` records each batch as one pull request with a closed brief.
@@ -196,7 +196,7 @@ scripts/export-session.sh --tool claude --batch setup --input session.jsonl
 
 `--tool` is `cursor` or `claude`. `--batch` is `setup` or a number with an optional letter. Prefer `--input`. An export larger than 12 MB fails (12000000 bytes, or `SKILLPATH_EXPORT_MAX_BYTES`).
 
-Review the file by eye, then commit it. `scripts/check-redaction.sh` scans tracked files, including session logs. `Cargo.lock` and `scripts/tests/session-sample.jsonl` are skipped. `scripts/tests/run.sh` is the CI job "session export tests". The index stops at the setup batch. The developer extends it from their machine.
+Review the file by eye, then commit it. `scripts/check-redaction.sh` scans tracked files, including session logs. `Cargo.lock` and `scripts/tests/session-sample.jsonl` are skipped. `scripts/tests/run.sh` is the CI job "session export tests". The developer extends the index from their machine.
 
 ## Project structure
 

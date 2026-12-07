@@ -12,6 +12,8 @@ mod error;
 mod mock;
 mod parse;
 mod stack;
+#[cfg(test)]
+mod test_logs;
 mod types;
 
 pub(crate) use advise::clip;

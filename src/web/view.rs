@@ -923,25 +923,13 @@ fn demo_controls(state: &AppState) -> Option<DemoControls> {
         return None;
     }
     let current = state.llm.chaos();
-    let modes = [
-        "ok",
-        "timeout",
-        "error",
-        "garbage",
-        "bad_ids",
-        "slow",
-        "unauthorized",
-    ]
-    .into_iter()
-    .map(|value| DemoMode {
-        value,
-        selected: if value.parse::<ChaosMode>() == Ok(current) {
-            " selected"
-        } else {
-            ""
-        },
-    })
-    .collect();
+    let modes = ChaosMode::ALL
+        .into_iter()
+        .map(|mode| DemoMode {
+            value: mode.as_str(),
+            selected: if mode == current { " selected" } else { "" },
+        })
+        .collect();
     Some(DemoControls {
         modes,
         hint: "With the defaults, slow hits the per-call timeout at about 30 s. For a short demo, set LLM_ACTION_TIMEOUT_MS=8000 and keep LLM_TIMEOUT_MS larger, then remove the cap: a real coach reply can need more than 8 s.",

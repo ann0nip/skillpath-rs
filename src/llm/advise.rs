@@ -472,6 +472,7 @@ pub(crate) fn clip(text: &str, max_chars: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::llm::test_logs;
     use crate::llm::{Llm, LlmError, LlmResponse, ScriptedLlm, Turn};
     use async_trait::async_trait;
     use serde::Deserialize;
@@ -537,32 +538,9 @@ mod tests {
         );
     }
 
-    struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for LogWriter {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[tokio::test(flavor = "current_thread")]
     async fn a_rejected_reply_logs_the_check_but_no_reply_text() {
-        let buffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
-        let sink = std::sync::Arc::clone(&buffer);
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(move || LogWriter(std::sync::Arc::clone(&sink)))
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
+        test_logs::start();
 
         let marker = "reply-text-marker";
         let script = ScriptedLlm::steps(vec![
@@ -578,13 +556,7 @@ mod tests {
         let advice = run_task(&unknown, &RejectUnknown, sample_task(1)).await;
         assert_eq!(advice.failure, Some(AdviceFailure::UnknownSkill));
 
-        let text = String::from_utf8(
-            buffer
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone(),
-        )
-        .unwrap_or_default();
+        let text = test_logs::take();
         let rejected: Vec<&str> = text
             .lines()
             .filter(|line| line.contains("agent reply rejected"))
