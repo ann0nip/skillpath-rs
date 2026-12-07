@@ -155,6 +155,15 @@ The briefs for Steps C, D and F are in [docs/briefs/](docs/briefs/), as Claude C
 The Cursor cloud agent's sessions for PRs #10–#15 could not be exported, so those briefs and the reviews are the record of how it was steered.
 
 A review fix is a new commit, and the body cites the review.
+For example, the body of `692bc3f` says "PR #12 review, item 1".
+
+Decisions live in `.worklog/README.md`, tagged with a `Decision: Dn` trailer.
+`scripts/check-worklog.sh` matches each Commits list to those trailers.
+
+`AGENTS.md` forbids rewriting history, requires the attribution trailers, and keeps secrets out of the tree.
+
+CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `scripts/check-redaction.sh`, `scripts/check-worklog.sh`, and gitleaks.
+Session logs are under `agent-sessions/`.
 
 ### What the reviews caught
 
@@ -164,14 +173,6 @@ A review fix is a new commit, and the body cites the review.
 - **PR #14, live run.** Against local `qwen2.5:7b`, two Apply rounds took a step from Learn to Skip, past the one-level rule. A step the coach already changed is now refused (`0cc6379`). Review: `agent-sessions/2026-12-06_batch-2d_claude_2.jsonl`.
 - **PR #12, live call.** A wrong xAI key comes back as HTTP 400, not 401 or 403, so the client did not treat it as a rejected key. A 400 that names the API key now does (`692bc3f`). Review: `agent-sessions/2026-12-05_batch-2b_claude.jsonl`.
 - **Audit 2g, then PR #18.** A read-only audit of `main` rated idiomatic Rust a risk: file writes under a std `RwLock` guard in async handlers, too many clones, and a `ParseError` with neither `Display` nor `Error`. PR #18 is the refactor that followed, one commit per item ([reviews](../../pull/18)). Audit: `agent-sessions/2026-12-06_batch-2g_claude.jsonl`.
-
-Decisions live in `.worklog/README.md`, tagged with a `Decision: Dn` trailer.
-`scripts/check-worklog.sh` matches each Commits list to those trailers.
-
-`AGENTS.md` forbids rewriting history, requires the attribution trailers, and keeps secrets out of the tree.
-
-CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `scripts/check-redaction.sh`, `scripts/check-worklog.sh`, and gitleaks.
-Session logs are under `agent-sessions/`.
 
 ## Set up with an agent
 
