@@ -199,34 +199,18 @@ impl Llm for OpenAiCompat {
 #[cfg(test)]
 mod tests {
     use crate::config::{Config, LLM_API_KEY, LLM_BASE_URL, LLM_RETRIES, LLM_TIMEOUT_MS};
+    use crate::llm::test_logs;
     use crate::llm::{LlmRequest, LlmStack};
     use axum::extract::State;
     use axum::response::IntoResponse;
     use axum::routing::post;
     use axum::Router;
-    use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     const BAD_KEY: &str = r#"{"code":"invalid-argument","error":"Incorrect API key provided..."}"#;
     const MARKER: &str = "provider-secret-body";
     const OTHER_400: &str = r#"{"error":"malformed request"}"#;
-
-    struct LogWriter(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for LogWriter {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
 
     #[derive(Clone)]
     struct Probe {
@@ -274,14 +258,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn logs_omit_provider_bodies_and_the_api_key() {
-        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let sink = Arc::clone(&buffer);
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(move || LogWriter(Arc::clone(&sink)))
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
+        test_logs::start();
         let request = LlmRequest::new("system", "user");
 
         let (base, _) = serve(400, BAD_KEY).await;
@@ -307,8 +284,7 @@ mod tests {
             .complete(request)
             .await;
 
-        let text = String::from_utf8(buffer.lock().unwrap_or_else(|p| p.into_inner()).clone())
-            .unwrap_or_default();
+        let text = test_logs::take();
         assert!(
             text.contains("LLM request failed"),
             "client failures were not logged"
