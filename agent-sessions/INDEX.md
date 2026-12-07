@@ -32,6 +32,9 @@
 | 2026-12-06_batch-2i_claude.jsonl | claude | 2i | #18 | Idiomatic Rust refactor, one commit per item |
 | 2026-12-06_batch-2i_claude_2.jsonl | claude | 2i | #18 | PR #18 first review, posted on the PR; exported later because its batch name was rejected |
 | 2026-12-06_batch-2i_claude_3.jsonl | claude | 2i | #18 | PR #18 blocking fix (cancelled store edit) and three nits |
+| 2026-12-06_batch-2j_claude.jsonl | claude | 2j | #19 | PR #19 review and re-review, posted on the PR; also the export fix that drops prompt records and the re-redaction of the Claude logs |
+| 2026-12-07_batch-2k_claude.jsonl | claude | 2k | #20 | PR #20 first review, posted on the PR |
+| 2026-12-07_batch-2k_claude_2.jsonl | claude | 2k | #20 | PR #20 re-review after the fixes, posted on the PR; re-exported from its transcript because the hook ran an older script |
 
 Every Claude log above was re-redacted on 2026-12-06 by re-exporting it from its transcript, after the PR #19 review: the remote session id in `bridgeSessionId` became `<id>`, and the `api-request-shape` and `api-request-blob` records, which held the harness system prompt and the global user instructions, were dropped.
 
