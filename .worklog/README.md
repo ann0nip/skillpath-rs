@@ -150,7 +150,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** The rules path renders first. The coach may only cheapen a step by one level, and only when a curated transfer comes from a skill the learner already knows. Rust checks the reply, allows one repair, then keeps the rules path. The learner presses Apply. The same OpenAI-compatible client can point at local Ollama, OpenRouter, or xAI. The demo model is local Ollama `qwen2.5:7b`, unless an OpenRouter key is used. This replaces D7's provider choice (xAI only; Ollama is dropped).
 - **Why:** Grounded, bounded, easy to show, and safe to fail. A bad reply cannot add steps or replace the plan.
 - **Agent's role:** The brief fixed the scope. The agent wired the coach into `/path`, the checks, and a notice for each failure. The developer runs the local model.
-- **Commits:** `7540725`, `2cdd499`, `42b68f8`, `7ef53a0`, `cd24c3c`, `0cc6379`, `9cf02f1`, `91d90fa`, `3770722`, `738a34d`, `0d0f6ef`, `afcb344`, `15f5a0d`, `c734ec0`
+- **Commits:** `7540725`, `2cdd499`, `42b68f8`, `7ef53a0`, `cd24c3c`, `0cc6379`, `9cf02f1`, `91d90fa`, `3770722`, `738a34d`, `0d0f6ef`, `afcb344`, `15f5a0d`, `c734ec0`, `082580d`
 - **Looking back:** It shipped in PR #14 after a live run against local `qwen2.5:7b` in its review showed two Apply rounds could take a step from Learn to Skip, past the one-level rule; the fix refuses a step the coach already changed, with tests.
 - **Fallback:** Rules first, one repair, a typed notice per failure, an overall time limit, the banner read from the stack, and a chaos toggle that resets the breaker.
 
