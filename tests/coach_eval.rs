@@ -29,7 +29,7 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use chrono::NaiveDate;
 use learning_path_service::config::{Config, JsonMode};
-use learning_path_service::domain::{Action, Catalog, FixedClock, Plan};
+use learning_path_service::domain::{Action, Catalog, FixedClock, Plan, MIN_SOURCE_YEARS};
 use learning_path_service::llm::{
     parse_json_object, Llm, LlmError, LlmRequest, LlmResponse, LlmStack, OpenAiCompat,
 };
@@ -75,7 +75,7 @@ const CASES: &[Case] = &[
         goal: "rust-backend",
         skills: JUNIOR_DEV,
         expect: "The same skills at one year each. A cited skill needs at least two \
-                 years, so no step can change.",
+                 years, so no step can change and the model is not asked.",
     },
     Case {
         name: "typescript-only",
@@ -87,8 +87,8 @@ const CASES: &[Case] = &[
         name: "no-transfer",
         goal: "rust-backend",
         skills: &[(75, "Python", 6), (92, "SQL", 5)],
-        expect: "No step has a curated transfer from these skills, so the right \
-                 answer is an empty list.",
+        expect: "No step has a curated transfer from these skills, so no step can \
+                 change and the model is not asked.",
     },
 ];
 
@@ -186,6 +186,7 @@ struct Reply {
 
 #[derive(Debug, Deserialize)]
 struct ReplyItem {
+    skill_id: u32,
     because_skill_id: u32,
     reason: String,
 }
@@ -194,6 +195,8 @@ struct ReplyItem {
 enum Outcome {
     Proposed,
     Nothing,
+    /// No step could change, so the coach answered without a model call.
+    NotAsked,
     Fallback(&'static str),
 }
 
@@ -266,6 +269,9 @@ fn classify(panel: &str) -> Outcome {
     if panel.contains("The agent found nothing to change.") {
         return Outcome::Nothing;
     }
+    if panel.contains("so the model was not asked.") {
+        return Outcome::NotAsked;
+    }
     let label = FALLBACKS
         .iter()
         .find(|(needle, _)| panel.contains(needle))
@@ -326,6 +332,57 @@ fn changed_steps(rules: &Plan, applied: &Plan) -> Result<Vec<(u32, Action)>, Str
     Ok(changes)
 }
 
+/// Checks the skill each applied change cites, from the accepted reply, the
+/// case's skills and the catalog's curated transfers.
+fn check_citations(
+    case: &Case,
+    catalog: &Catalog,
+    reply: Option<&str>,
+    changes: &[(u32, Action)],
+) -> Result<(), String> {
+    let reply = reply
+        .and_then(|text| parse_json_object::<Reply>(text).ok())
+        .ok_or("the accepted reply could not be read")?;
+    for (skill, _) in changes {
+        let item = reply
+            .adjustments
+            .iter()
+            .find(|item| item.skill_id == *skill)
+            .ok_or_else(|| format!("skill {skill} changed, but the reply does not name it"))?;
+        let because = item.because_skill_id;
+        if because == *skill {
+            return Err(format!("skill {skill} cites itself"));
+        }
+        let years = case
+            .skills
+            .iter()
+            .find(|(id, _, _)| *id == because)
+            .map(|(_, _, years)| *years)
+            .ok_or_else(|| {
+                format!("skill {skill} cites {because}, which the learner does not list")
+            })?;
+        if u16::from(years) < MIN_SOURCE_YEARS {
+            return Err(format!(
+                "skill {skill} cites {because}, with {years} years (at least {MIN_SOURCE_YEARS} needed)"
+            ));
+        }
+        let listed = catalog
+            .skill_id(*skill)
+            .and_then(|id| catalog.meta(id))
+            .is_some_and(|meta| {
+                meta.transfers_from
+                    .iter()
+                    .any(|transfer| transfer.from.get() == because)
+            });
+        if !listed {
+            return Err(format!(
+                "skill {skill} cites {because}, which is not a curated transfer source for it"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn names_years(reason: &str, years: u8) -> bool {
     let lower = reason.to_lowercase();
     let digits = years.to_string();
@@ -371,7 +428,13 @@ async fn run_once(case: &Case) -> Run {
     let catalog = Arc::new(Catalog::from_embedded().expect("catalog"));
     let clock = Arc::new(FixedClock::on(monday()));
     let store = Store::open(&dir).expect("store");
-    let app = router(AppState::new(config, catalog, clock, store, llm));
+    let app = router(AppState::new(
+        config,
+        Arc::clone(&catalog),
+        clock,
+        store,
+        llm,
+    ));
 
     let profile = format!("goal_id={}&minutes_per_day=60&days_per_week=5", case.goal);
     expect_status(&app, post("/profile", &profile), StatusCode::SEE_OTHER).await;
@@ -405,7 +468,12 @@ async fn run_once(case: &Case) -> Run {
     };
     if run.outcome == Outcome::Proposed {
         run.years_named = years_named(case, last_reply.as_deref());
-        match check_apply(&app, &dir, &form, proposed_count(&panel)).await {
+        let checked = check_apply(&app, &dir, &form, proposed_count(&panel))
+            .await
+            .and_then(|changes| {
+                check_citations(case, &catalog, last_reply.as_deref(), &changes).map(|()| changes)
+            });
+        match checked {
             Ok(changes) => run.changes = changes,
             Err(problem) => run.broken = Some(problem),
         }
@@ -481,6 +549,10 @@ fn case_section(out: &mut String, case: &Case, runs: &[Run]) {
         .iter()
         .filter(|run| run.outcome == Outcome::Nothing && run.repair_asked)
         .count();
+    let not_asked = runs
+        .iter()
+        .filter(|run| run.outcome == Outcome::NotAsked)
+        .count();
     let mut fallbacks: BTreeMap<&str, usize> = BTreeMap::new();
     for run in runs {
         if let Outcome::Fallback(label) = run.outcome {
@@ -499,7 +571,8 @@ fn case_section(out: &mut String, case: &Case, runs: &[Run]) {
     let _ = writeln!(
         out,
         "- Proposals: {} of {} ({first_reply} on the first reply, {} after a repair). \
-         Nothing to change: {nothing} ({nothing_repaired} after a repair). Fallbacks: {fallback_text}.",
+         Nothing to change: {nothing} ({nothing_repaired} after a repair). \
+         Not asked, since no step could change: {not_asked}. Fallbacks: {fallback_text}.",
         proposals.len(),
         runs.len(),
         proposals.len() - first_reply,
@@ -537,7 +610,9 @@ fn case_section(out: &mut String, case: &Case, runs: &[Run]) {
         let _ = writeln!(
             out,
             "- Saved plan after Apply, checked against the rules plan (same steps, same order, \
-             none more than one level cheaper, as many changes as proposed): {held} of {}.",
+             none more than one level cheaper, as many changes as proposed), and each change's \
+             cited skill (a curated source the learner lists, with at least {MIN_SOURCE_YEARS} \
+             years): {held} of {}.",
             proposals.len()
         );
         for run in proposals.iter().filter(|run| run.broken.is_some()) {
@@ -596,7 +671,8 @@ fn report(config: &Config, runs_per_case: usize, results: &[(&Case, Vec<Run>)]) 
     );
     let _ = writeln!(
         out,
-        "- Applied proposals that broke the plan, by the independent check: {broken} of {proposals}."
+        "- Applied proposals that failed the independent check (the saved plan and the cited \
+         skills): {broken} of {proposals}."
     );
     for (case, runs) in results {
         case_section(&mut out, case, runs);
@@ -632,4 +708,36 @@ async fn coach_eval() {
     if let Ok(path) = std::env::var("COACH_EVAL_OUT") {
         std::fs::write(&path, &text).expect("write the report");
     }
+}
+
+/// The independent check refuses a change that cites a source with too few
+/// years, or a skill that is not a curated source, even if the app took it.
+#[test]
+fn the_citation_check_refuses_a_new_source_and_a_non_source() {
+    let catalog = Catalog::from_embedded().expect("catalog");
+    let reply = |because: u32| {
+        format!(
+            r#"{{"adjustments":[{{"skill_id":2004,"action":"review","because_skill_id":{because},"reason":"r"}}]}}"#
+        )
+    };
+    let changes = [(2004, Action::Review)];
+    let demo = &CASES[0];
+    let junior = &CASES[1];
+
+    assert_eq!(
+        check_citations(demo, &catalog, Some(&reply(26)), &changes),
+        Ok(())
+    );
+    assert_eq!(
+        check_citations(junior, &catalog, Some(&reply(26)), &changes),
+        Err("skill 2004 cites 26, with 1 years (at least 2 needed)".to_owned())
+    );
+    assert_eq!(
+        check_citations(demo, &catalog, Some(&reply(33)), &changes),
+        Err("skill 2004 cites 33, which is not a curated transfer source for it".to_owned())
+    );
+    assert_eq!(
+        check_citations(demo, &catalog, Some(&reply(2004)), &changes),
+        Err("skill 2004 cites itself".to_owned())
+    );
 }

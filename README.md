@@ -142,7 +142,7 @@ scripts/check-worklog.sh
 
 CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scripts/check-redaction.sh` plus `scripts/check-worklog.sh` on macOS bash 3.2.
 
-Two checks run outside CI; [docs/eval/](docs/eval/README.md) has the commands and results. A `cargo-mutants` run over the coach and failure-handling files catches 149 mutants and misses 12, and the page explains each of the 12. The live coach eval, `tests/coach_eval.rs`, is ignored by default. It asks a real model about four profiles and checks every applied proposal against the rules plan.
+Two checks run outside CI; [docs/eval/](docs/eval/README.md) has the commands and results. A `cargo-mutants` run over the coach and failure-handling files catches 154 mutants and misses 12, and the page explains each of the 12. The live coach eval, `tests/coach_eval.rs`, is ignored by default. It asks a real model about four profiles and checks every applied proposal against the rules plan and the skill it cites.
 
 ## How the agent was steered
 
@@ -177,6 +177,7 @@ Session logs are under `agent-sessions/`.
 - **Audit 2g, then PR #18.** A read-only audit of `main` rated idiomatic Rust a risk: file writes under a std `RwLock` guard in async handlers, too many clones, and a `ParseError` with neither `Display` nor `Error`. PR #18 is the refactor that followed, one commit per item ([reviews](../../pull/18)). Audit: `agent-sessions/2026-12-06_batch-2g_claude.jsonl`.
 - **Mutation run, batch 2n.** `cargo-mutants` left 44 of 206 mutants alive in the coach and failure-handling files. Most were in the prompt the model sees, which no test read. `1c9dc8c` adds those tests ([docs/eval](docs/eval/README.md)).
 - **Coach eval, batch 2n.** Across 3 local models, no applied proposal broke the plan. The models gave a learner with one year in each skill the same cuts as the demo profile, so D10 makes two years a rule, and that learner now gets no cuts ([docs/eval](docs/eval/README.md)).
+- **PR #24, before merge.** The coach still called the model when no step could change; in the eval, 25 of those 30 runs failed or needed a repair. The model is now asked only when a step can change (`52b3b15`). A nit asked to state the years rule in the system prompt; the eval showed it cut the demo proposal from 4 steps to 1, so it was taken out again (`4f6725d`).
 
 ## Set up with an agent
 

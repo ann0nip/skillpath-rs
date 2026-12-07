@@ -697,6 +697,20 @@ mod tests {
         );
     }
 
+    /// The learner knows neither source of Traits, so the repair says there
+    /// is no known transfer, not that the sources are too new.
+    #[test]
+    fn a_step_with_no_known_source_says_there_is_no_known_transfer() {
+        let found = check_adjustments(
+            &sample_plan(),
+            &profile(&[(3, Level::Working)]),
+            &catalog(),
+            &[change(2, Action::Review, 3, "Rust is not a source")],
+        )
+        .expect_err("no known source");
+        assert_eq!(found, vec![AdjustmentProblem::NoKnownTransfer(SkillId(2))]);
+    }
+
     #[test]
     fn a_step_cannot_cite_itself() {
         let catalog = Catalog::from_strs(
