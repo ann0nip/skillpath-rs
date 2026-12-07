@@ -17,7 +17,10 @@ pub const NOTICE_DEGRADED: &str = "Agent unavailable — showing rule-based resu
 pub const NOTICE_BREAKER_OPEN: &str =
     "The agent is paused after repeated failures. Retry in a moment.";
 
-const REPLY_CLIP: usize = 2_000;
+/// The longest first reply sent back in a repair. A coach reply within the
+/// limits (8 items, reasons up to 200 characters) is about 2,200 characters,
+/// so it goes back whole; only an oversized reply is cut.
+const REPLY_CLIP: usize = 4_000;
 
 /// Where the value in an [`Advice`] came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
