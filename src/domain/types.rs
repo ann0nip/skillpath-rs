@@ -182,7 +182,8 @@ pub struct Goal {
 pub struct ProfileSkill {
     pub skill_id: SkillId,
     pub level: Level,
-    /// Informational only. The planner ignores it.
+    /// The planner ignores it. The coach does not: since D10, a cited source
+    /// with years set needs at least [`crate::domain::MIN_SOURCE_YEARS`] of them.
     pub years: Option<u16>,
     pub origin: Origin,
 }
