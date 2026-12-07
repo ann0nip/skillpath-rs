@@ -37,7 +37,7 @@ The LLM stack lives in `src/llm/`. `/path` calls it when you ask the coach to re
 | `LLM_API_KEY` | none | Key for the LLM provider. Without it no client is built and the status is "LLM not configured, running on rules". A keyless local endpoint still needs this set to any value. It is never logged. |
 | `LLM_BASE_URL` | `https://api.x.ai/v1` | Base URL of an OpenAI-compatible chat completions API. |
 | `LLM_MODEL` | `grok-4.20-0309-non-reasoning` | Model id sent with each request. Must be set for a local endpoint. The default is a dated xAI release, so the model does not change under the app. |
-| `LLM_TIMEOUT_MS` | `15000` | Time limit for one LLM attempt, in milliseconds. |
+| `LLM_TIMEOUT_MS` | `15000` | Time limit for one LLM attempt, in milliseconds. The design set 8000 for direct xAI (DESIGN_v2.1 #7); the default is higher because a cold local `qwen2.5:7b` call took about 9 s. A direct-xAI setup can set `8000` to keep the design's value. |
 | `LLM_ACTION_TIMEOUT_MS` | `40000` | Time limit for one coach action, including retries and one repair, in milliseconds. Keep it above `LLM_TIMEOUT_MS` times the number of tries. |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature, from 0 to 2. 0 keeps answers as repeatable as the provider allows. |
 | `LLM_JSON_MODE` | `json_object` | How the request asks for JSON: `none`, `json_object` or `json_schema`. Replies are parsed and checked either way. |
