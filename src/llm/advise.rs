@@ -158,7 +158,9 @@ pub trait ProposalValidator<T>: Send + Sync {
 
 /// Propose, parse, validate, and at most one repair. Then the rules fallback.
 ///
-/// A transport error does not ask for a repair. At most two model calls run.
+/// The repair resends the first reply as the model's assistant turn and lists
+/// the problems. A transport error does not ask for a repair. At most two
+/// model calls run.
 pub async fn run_task<T, V, L>(llm: &L, validator: &V, task: Task<T>) -> Advice<T>
 where
     T: DeserializeOwned,
@@ -233,7 +235,10 @@ where
     match interpret(&first.content, validator) {
         Ok(value) => from_model(value),
         Err(problems) => {
-            let repair = LlmRequest::new(system, repair_user(&user, &first.content, &problems));
+            // The first reply goes back as the model's own turn, so the model
+            // corrects its answer instead of reading it as quoted data.
+            let repair = LlmRequest::new(system, repair_user(&problems))
+                .with_turn(user, clip(&first.content, REPLY_CLIP));
             match llm.complete(repair).await {
                 Ok(response) => match interpret(&response.content, validator) {
                     Ok(value) => from_model(value),
@@ -372,10 +377,11 @@ where
     }
 }
 
-fn repair_user(original_user: &str, previous: &str, problems: &[RepairIssue]) -> String {
-    let previous = clip(previous, REPLY_CLIP);
-    let mut text = format!(
-        "{original_user}\n\nThe previous reply could not be used.\nPrevious reply:\n{previous}\n\nFix these and reply with one JSON object only:\n"
+/// The follow-up after the model's first reply. It may drop an item it cannot
+/// fix; the whole reply is still parsed and validated again.
+fn repair_user(problems: &[RepairIssue]) -> String {
+    let mut text = String::from(
+        "That reply could not be used. Fix these and reply with one JSON object only. Leave out any item you cannot fix:\n",
     );
     if problems.is_empty() {
         let _ = writeln!(text, "- the reply failed validation");
@@ -397,7 +403,7 @@ pub(crate) fn clip(text: &str, max_chars: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::{Llm, LlmError, LlmResponse, ScriptedLlm};
+    use crate::llm::{Llm, LlmError, LlmResponse, ScriptedLlm, Turn};
     use async_trait::async_trait;
     use serde::Deserialize;
 
@@ -447,7 +453,33 @@ mod tests {
         assert!(!advice.degraded);
         assert_eq!(script.calls(), 2);
         let requests = script.requests();
+        assert!(requests[0].history.is_empty());
         assert!(requests[1].user.contains("unknown id 9"));
+        assert!(requests[1]
+            .user
+            .contains("Leave out any item you cannot fix"));
+        assert_eq!(requests[1].system, "system");
+        assert_eq!(
+            requests[1].history,
+            vec![Turn {
+                user: "propose an id".to_owned(),
+                assistant: "{\"id\":9}".to_owned(),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_repair_resends_a_long_first_reply_clipped() {
+        let long = format!("{{\"id\":9,\"note\":\"{}\"}}", "x".repeat(REPLY_CLIP * 2));
+        let script = ScriptedLlm::steps(vec![
+            Ok(LlmResponse::new(long)),
+            Ok(LlmResponse::new("{\"id\":4}")),
+        ]);
+        let advice = run_task(&script, &Allow(4), sample_task(1)).await;
+        assert_eq!(advice.value.id, 4);
+        let requests = script.requests();
+        assert_eq!(requests[1].history.len(), 1);
+        assert_eq!(requests[1].history[0].assistant.chars().count(), REPLY_CLIP);
     }
 
     #[tokio::test]
