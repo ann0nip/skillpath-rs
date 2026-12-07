@@ -10,7 +10,7 @@ Rust, axum 0.8, askama 0.14, and htmx. Rust gives typed errors (`Result` and `th
 
 ## Run locally
 
-Rust 1.85 or newer ([rustup](https://rustup.rs/)). That is the minimum the current dependency tree builds with.
+Rust 1.85 or newer ([rustup](https://rustup.rs/)). That is the minimum the current dependency tree builds with. `rust-toolchain.toml` pins 1.85.0, so rustup builds this repo with that version whatever your default is.
 
 ```bash
 # Rules only. Loads var/ when it already exists.
@@ -94,7 +94,7 @@ The model may only make a step one level cheaper (`learn` to `review`, or `revie
 4. **Progress.** `GET /` is Today when a plan exists, and profile setup otherwise. `GET /progress`, `GET /today/start`, `POST /today/done`, `POST /today/cant`. `templates/today.html`, `templates/progress.html`. Update my path, a goal change, and an availability change rebuild from the rules and drop an applied coach change unless that step already has finished blocks.
 5. **Agent feature, with failure handling.** `POST /path/agent`, `POST /path/agent/apply`. `src/web/agent.rs`, `src/domain/adjust.rs`, `src/llm/`.
 
-`GET /health` returns `{"status":"healthy","service":"learning_path_service"}`.
+`GET /health` returns `{"service":"learning_path_service","status":"healthy"}`.
 
 ## LLM failure tests
 
@@ -196,7 +196,7 @@ scripts/export-session.sh --tool claude --batch setup --input session.jsonl
 
 `--tool` is `cursor` or `claude`. `--batch` is `setup` or a number with an optional letter. Prefer `--input`. An export larger than 12 MB fails (12000000 bytes, or `SKILLPATH_EXPORT_MAX_BYTES`).
 
-Review the file by eye, then commit it. `scripts/check-redaction.sh` scans tracked files, including session logs. `Cargo.lock` and `scripts/tests/session-sample.jsonl` are skipped. `scripts/tests/run.sh` is the CI job "session export tests". The index stops at the setup batch. The developer extends it from their machine.
+Review the file by eye, then commit it. `scripts/check-redaction.sh` scans tracked files, including session logs. `Cargo.lock` and `scripts/tests/session-sample.jsonl` are skipped. `scripts/tests/run.sh` is the CI job "session export tests". The developer extends the index from their machine.
 
 ## Project structure
 

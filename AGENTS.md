@@ -70,8 +70,8 @@ Don't squash, rebase, or force-push history. Never amend.
 Before every commit:
 ```bash
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
 ```
 
 Before pushing, run `scripts/check-redaction.sh` and `scripts/check-worklog.sh`. CI must be green before a PR is ready. Session logs go through `scripts/export-session.sh`; review the file by eye before committing it.
