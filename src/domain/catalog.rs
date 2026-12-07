@@ -85,6 +85,21 @@ impl Catalog {
         self.contains(id).then_some(id)
     }
 
+    /// The skill with this exact name, ignoring ASCII case and outer spaces.
+    /// `None` when no skill has the name, or more than one does.
+    pub fn skill_named(&self, name: &str) -> Option<SkillId> {
+        let name = name.trim();
+        let mut found = self
+            .skills
+            .iter()
+            .filter(|(_, skill)| skill.name.eq_ignore_ascii_case(name))
+            .map(|(id, _)| *id);
+        match (found.next(), found.next()) {
+            (Some(id), None) => Some(id),
+            _ => None,
+        }
+    }
+
     pub fn skill_name(&self, id: SkillId) -> Option<&str> {
         self.skills.get(&id).map(|skill| skill.name.as_str())
     }
@@ -669,6 +684,34 @@ mod tests {
         assert_no_path(&err);
         assert!(matches!(err, CatalogError::SkillsJson(_)), "{err:?}");
         assert!(std::error::Error::source(&err).is_some());
+    }
+
+    #[test]
+    fn skill_named_matches_one_exact_name() {
+        let catalog = Catalog::from_strs(
+            &skill_json(&[(1, "Go", None), (2, "Go kit", None), (3, "go", None)]),
+            &meta_json(2, 30, "", ""),
+            &goal_json("g", &[2]),
+        )
+        .expect("catalog");
+        assert_eq!(catalog.skill_named(" go kit "), Some(SkillId(2)));
+        assert_eq!(catalog.skill_named("Go"), None, "two skills share the name");
+        assert_eq!(catalog.skill_named("Go k"), None);
+        assert_eq!(catalog.skill_named(""), None);
+
+        let embedded = Catalog::from_embedded().expect("embedded catalog");
+        assert_eq!(embedded.skill_named("Rust"), embedded.skill_id(2000));
+        assert_eq!(embedded.skill_named("typescript"), embedded.skill_id(26));
+    }
+
+    #[test]
+    fn every_embedded_name_picks_its_own_skill() {
+        // The picker posts names, so each must be unique and must not read as an id.
+        let catalog = Catalog::from_embedded().expect("embedded catalog");
+        for (id, name) in catalog.skills() {
+            assert_eq!(catalog.skill_named(name), Some(id), "{name}");
+            assert!(name.trim().parse::<u32>().is_err(), "{name} reads as an id");
+        }
     }
 
     #[test]

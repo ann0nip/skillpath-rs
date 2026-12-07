@@ -265,13 +265,32 @@ async fn a_malformed_skill_form_uses_the_app_422() {
 }
 
 #[tokio::test]
-async fn a_typed_skill_name_asks_for_a_list_pick() {
+async fn the_picked_skill_name_is_saved() {
     let dir = fresh_dir();
     let app = test_app(&dir);
     save_profile(&app).await;
     let (status, body, _) = send(
         &app,
-        post_partial("/profile/skill", "skill_id=TypeScript&level=working"),
+        post_partial("/profile/skill", "skill_id=+typescript+&level=working"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("aria-label=\"Remove TypeScript\""));
+    assert!(!body.contains("Pick a skill from the list."));
+    let snap = Store::open(&dir).expect("reopen").snapshot().expect("snap");
+    let skills = snap.profile.expect("profile").skills;
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].skill_id.get(), 26);
+}
+
+#[tokio::test]
+async fn a_name_not_in_the_catalog_asks_for_a_list_pick() {
+    let dir = fresh_dir();
+    let app = test_app(&dir);
+    save_profile(&app).await;
+    let (status, body, _) = send(
+        &app,
+        post_partial("/profile/skill", "skill_id=TypeScrip&level=working"),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);

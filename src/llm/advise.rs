@@ -17,7 +17,10 @@ pub const NOTICE_DEGRADED: &str = "Agent unavailable — showing rule-based resu
 pub const NOTICE_BREAKER_OPEN: &str =
     "The agent is paused after repeated failures. Retry in a moment.";
 
-const REPLY_CLIP: usize = 2_000;
+/// The longest first reply sent back in a repair. A coach reply within the
+/// limits (8 items, reasons up to 200 characters) is about 2,200 characters,
+/// so it goes back whole; only an oversized reply is cut.
+const REPLY_CLIP: usize = 4_000;
 
 /// Where the value in an [`Advice`] came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +161,9 @@ pub trait ProposalValidator<T>: Send + Sync {
 
 /// Propose, parse, validate, and at most one repair. Then the rules fallback.
 ///
-/// A transport error does not ask for a repair. At most two model calls run.
+/// The repair resends the first reply as the model's assistant turn and lists
+/// the problems. A transport error does not ask for a repair. At most two
+/// model calls run.
 pub async fn run_task<T, V, L>(llm: &L, validator: &V, task: Task<T>) -> Advice<T>
 where
     T: DeserializeOwned,
@@ -232,13 +237,18 @@ where
     };
     match interpret(&first.content, validator) {
         Ok(value) => from_model(value),
-        Err(problems) => {
-            let repair = LlmRequest::new(system, repair_user(&user, &first.content, &problems));
+        Err(rejection) => {
+            log_rejected("first", &rejection);
+            // The first reply goes back as the model's own turn, so the model
+            // corrects its answer instead of reading it as quoted data.
+            let repair = LlmRequest::new(system, repair_user(&rejection.problems))
+                .with_turn(user, clip(&first.content, REPLY_CLIP));
             match llm.complete(repair).await {
                 Ok(response) => match interpret(&response.content, validator) {
                     Ok(value) => from_model(value),
-                    Err(problems) => {
-                        let failure = if names_unknown_skill(&problems) {
+                    Err(rejection) => {
+                        log_rejected("repair", &rejection);
+                        let failure = if names_unknown_skill(&rejection.problems) {
                             AdviceFailure::UnknownSkill
                         } else {
                             AdviceFailure::BadReply
@@ -356,26 +366,91 @@ fn from_model<T>(value: T) -> Advice<T> {
     }
 }
 
-fn interpret<T, V>(content: &str, validator: &V) -> Result<T, Vec<RepairIssue>>
+/// Why one reply was not used: the check that failed, and the problems the
+/// repair lists.
+struct Rejection {
+    check: Check,
+    problems: Vec<RepairIssue>,
+}
+
+/// The check that rejected a reply. The log names it; the repair lists the
+/// problems instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Check {
+    NoObject,
+    InvalidJson,
+    NotObject,
+    Fields,
+    UnknownSkill,
+    Validation,
+}
+
+impl Check {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::NoObject => "no_object",
+            Self::InvalidJson => "invalid_json",
+            Self::NotObject => "not_object",
+            Self::Fields => "fields",
+            Self::UnknownSkill => "unknown_skill",
+            Self::Validation => "validation",
+        }
+    }
+}
+
+impl From<ParseError> for Check {
+    fn from(err: ParseError) -> Self {
+        match err {
+            ParseError::NoObject => Self::NoObject,
+            ParseError::Invalid => Self::InvalidJson,
+            ParseError::NotObject => Self::NotObject,
+            ParseError::Fields => Self::Fields,
+        }
+    }
+}
+
+fn interpret<T, V>(content: &str, validator: &V) -> Result<T, Rejection>
 where
     T: DeserializeOwned,
     V: ProposalValidator<T> + ?Sized,
 {
-    let value = parse_json_object(content)
-        .map_err(|err: ParseError| vec![RepairIssue::Other(err.to_string())])?;
+    let value = parse_json_object(content).map_err(|err: ParseError| Rejection {
+        check: err.into(),
+        problems: vec![RepairIssue::Other(err.to_string())],
+    })?;
     match validator.validate(&value) {
         Ok(()) => Ok(value),
-        Err(problems) if problems.is_empty() => Err(vec![RepairIssue::Other(
-            "the reply failed validation".to_owned(),
-        )]),
-        Err(problems) => Err(problems),
+        Err(problems) if problems.is_empty() => Err(Rejection {
+            check: Check::Validation,
+            problems: vec![RepairIssue::Other("the reply failed validation".to_owned())],
+        }),
+        Err(problems) => Err(Rejection {
+            check: if names_unknown_skill(&problems) {
+                Check::UnknownSkill
+            } else {
+                Check::Validation
+            },
+            problems,
+        }),
     }
 }
 
-fn repair_user(original_user: &str, previous: &str, problems: &[RepairIssue]) -> String {
-    let previous = clip(previous, REPLY_CLIP);
-    let mut text = format!(
-        "{original_user}\n\nThe previous reply could not be used.\nPrevious reply:\n{previous}\n\nFix these and reply with one JSON object only:\n"
+/// Names the check that rejected a reply. The reply and the problem text are
+/// never logged.
+fn log_rejected(attempt: &'static str, rejection: &Rejection) {
+    tracing::warn!(
+        attempt,
+        check = rejection.check.as_str(),
+        problems = rejection.problems.len(),
+        "agent reply rejected"
+    );
+}
+
+/// The follow-up after the model's first reply. It may drop an item it cannot
+/// fix; the whole reply is still parsed and validated again.
+fn repair_user(problems: &[RepairIssue]) -> String {
+    let mut text = String::from(
+        "That reply could not be used. Fix these and reply with one JSON object only. Leave out any item you cannot fix:\n",
     );
     if problems.is_empty() {
         let _ = writeln!(text, "- the reply failed validation");
@@ -397,7 +472,7 @@ pub(crate) fn clip(text: &str, max_chars: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::{Llm, LlmError, LlmResponse, ScriptedLlm};
+    use crate::llm::{Llm, LlmError, LlmResponse, ScriptedLlm, Turn};
     use async_trait::async_trait;
     use serde::Deserialize;
 
@@ -447,7 +522,95 @@ mod tests {
         assert!(!advice.degraded);
         assert_eq!(script.calls(), 2);
         let requests = script.requests();
+        assert!(requests[0].history.is_empty());
         assert!(requests[1].user.contains("unknown id 9"));
+        assert!(requests[1]
+            .user
+            .contains("Leave out any item you cannot fix"));
+        assert_eq!(requests[1].system, "system");
+        assert_eq!(
+            requests[1].history,
+            vec![Turn {
+                user: "propose an id".to_owned(),
+                assistant: "{\"id\":9}".to_owned(),
+            }]
+        );
+    }
+
+    struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_rejected_reply_logs_the_check_but_no_reply_text() {
+        let buffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let sink = std::sync::Arc::clone(&buffer);
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || LogWriter(std::sync::Arc::clone(&sink)))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let marker = "reply-text-marker";
+        let script = ScriptedLlm::steps(vec![
+            Ok(LlmResponse::new(format!("{marker} without an object"))),
+            Ok(LlmResponse::new(format!(
+                "{{\"id\":9,\"note\":\"{marker}\"}}"
+            ))),
+        ]);
+        let advice = run_task(&script, &Allow(4), sample_task(1)).await;
+        assert_eq!(advice.failure, Some(AdviceFailure::BadReply));
+
+        let unknown = ScriptedLlm::always(Ok(LlmResponse::new("{\"id\":9}")));
+        let advice = run_task(&unknown, &RejectUnknown, sample_task(1)).await;
+        assert_eq!(advice.failure, Some(AdviceFailure::UnknownSkill));
+
+        let text = String::from_utf8(
+            buffer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+        )
+        .unwrap_or_default();
+        let rejected: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("agent reply rejected"))
+            .collect();
+        assert_eq!(rejected.len(), 4, "{text}");
+        assert!(rejected[0].contains("first") && rejected[0].contains("no_object"));
+        assert!(rejected[1].contains("repair") && rejected[1].contains("validation"));
+        assert!(rejected[2].contains("first") && rejected[2].contains("unknown_skill"));
+        assert!(rejected[3].contains("repair") && rejected[3].contains("unknown_skill"));
+        for secret in [marker, "unknown id 9", "skill 9 is not in the catalog"] {
+            assert!(!text.contains(secret), "logs contain {secret}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_repair_resends_a_long_first_reply_clipped() {
+        let long = format!("{{\"id\":9,\"note\":\"{}\"}}", "x".repeat(REPLY_CLIP * 2));
+        let script = ScriptedLlm::steps(vec![
+            Ok(LlmResponse::new(long)),
+            Ok(LlmResponse::new("{\"id\":4}")),
+        ]);
+        let advice = run_task(&script, &Allow(4), sample_task(1)).await;
+        assert_eq!(advice.value.id, 4);
+        let requests = script.requests();
+        assert_eq!(requests[1].history.len(), 1);
+        assert_eq!(requests[1].history[0].assistant.chars().count(), REPLY_CLIP);
     }
 
     #[tokio::test]

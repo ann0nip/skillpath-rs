@@ -37,14 +37,14 @@ The LLM stack lives in `src/llm/`. `/path` calls it when you ask the coach to re
 | `LLM_API_KEY` | none | Key for the LLM provider. Without it no client is built and the status is "LLM not configured, running on rules". A keyless local endpoint still needs this set to any value. It is never logged. |
 | `LLM_BASE_URL` | `https://api.x.ai/v1` | Base URL of an OpenAI-compatible chat completions API. |
 | `LLM_MODEL` | `grok-4.20-0309-non-reasoning` | Model id sent with each request. Must be set for a local endpoint. The default is a dated xAI release, so the model does not change under the app. |
-| `LLM_TIMEOUT_MS` | `8000` | Time limit for one LLM attempt, in milliseconds. |
-| `LLM_ACTION_TIMEOUT_MS` | `25000` | Time limit for one coach action, including retries and one repair, in milliseconds. |
+| `LLM_TIMEOUT_MS` | `15000` | Time limit for one LLM attempt, in milliseconds. The design set 8000 for direct xAI (DESIGN_v2.1 #7); the default is higher because a cold local `qwen2.5:7b` call took about 9 s. A direct-xAI setup can set `8000` to keep the design's value. |
+| `LLM_ACTION_TIMEOUT_MS` | `40000` | Time limit for one coach action, including retries and one repair, in milliseconds. Keep it above `LLM_TIMEOUT_MS` times the number of tries. |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature, from 0 to 2. 0 keeps answers as repeatable as the provider allows. |
 | `LLM_JSON_MODE` | `json_object` | How the request asks for JSON: `none`, `json_object` or `json_schema`. Replies are parsed and checked either way. |
 | `LLM_RETRIES` | `1` | Extra attempts after a timeout, an HTTP 429 or an HTTP 5xx. A whole number from 0 to 5. Other failures are not retried. |
 | `LLM_BREAKER_THRESHOLD` | `2` | Consecutive transport failures (timeout, connection error, HTTP 5xx) before calls stop. An HTTP 429 is retried and does not count. |
 | `LLM_BREAKER_COOLDOWN_S` | `30` | Seconds the breaker stays open. The next call is one trial. |
-| `LLM_CHAOS` | `ok` | Initial fault injection: `ok`, `timeout`, `error`, `garbage`, `bad_ids`, `slow` or `unauthorized`. The Demo controls footer (`POST /dev/chaos`, shown when a key is set) changes the mode, closes the breaker, and clears a rejected key. With the defaults (`LLM_TIMEOUT_MS=8000`, one retry), `slow` sleeps 60 s and hits the per-call timeout at about 16 s, not the 25 s overall cap. For a short `slow` demo, set `LLM_ACTION_TIMEOUT_MS=8000` and a larger `LLM_TIMEOUT_MS` (20000 for local Ollama, or for a model that reasons before it replies) so `slow` stops with "Stopped at the 8 s limit." Do not change mode between the two `error` clicks that open the breaker. |
+| `LLM_CHAOS` | `ok` | Initial fault injection: `ok`, `timeout`, `error`, `garbage`, `bad_ids`, `slow` or `unauthorized`. The Demo controls footer (`POST /dev/chaos`, shown when a key is set) changes the mode, closes the breaker, and clears a rejected key. With the defaults (`LLM_TIMEOUT_MS=15000`, one retry), `slow` sleeps 60 s and hits the per-call timeout at about 30 s, not the 40 s overall cap. For a short `slow` demo, set `LLM_ACTION_TIMEOUT_MS=8000` and keep `LLM_TIMEOUT_MS` larger (the default is) so `slow` stops with "Stopped at the 8 s limit." Remove that cap afterwards: a real coach action takes about 8 s warm and 13 s cold on local `qwen2.5:7b`. Do not change mode between the two `error` clicks that open the breaker. |
 | `SKILLPATH_BLOCK_MINUTES` | `20` | The longest study block, in minutes. A longer step is split into parts. |
 | `SKILLPATH_SEED` | none | `demo` replaces saved state with the TypeScript-developer profile (TypeScript 8 years, Node.js 6, Express.js 5, JSON 8, Jest 4), goal `rust-backend`, and a plan that starts today, so `/` opens on Today. Any other value stops startup. Unset loads `var/`. |
 
@@ -64,10 +64,9 @@ For development and tests. Any non-empty `LLM_API_KEY` is enough when the server
 LLM_BASE_URL=http://localhost:11434/v1
 LLM_MODEL=qwen2.5:7b
 LLM_API_KEY=local
-LLM_TIMEOUT_MS=20000
 ```
 
-For a short `slow` demo, also set `LLM_ACTION_TIMEOUT_MS=8000`.
+The default limits fit `qwen2.5:7b`. Measured on 2026-12-06 over eight coach actions: a cold first call took about 9 s and a warm one about 4 s, the repair about 4 s, and a whole action about 8 s warm and 13 s cold. For a short `slow` demo, also set `LLM_ACTION_TIMEOUT_MS=8000`, and remove it before you ask the coach for real.
 
 ### OpenRouter with an xAI model
 
@@ -79,7 +78,7 @@ LLM_MODEL=x-ai/grok-4.20
 LLM_API_KEY=
 ```
 
-`LLM_API_KEY` is blank in that sketch. Paste the real key into `.env`. This model may reason before it replies. Raise `LLM_TIMEOUT_MS` (for example `20000`) if calls time out. The client sends no OpenRouter-only headers.
+`LLM_API_KEY` is blank in that sketch. Paste the real key into `.env`. This model may reason before it replies. Raise `LLM_TIMEOUT_MS` (for example `20000`) if calls time out, and keep `LLM_ACTION_TIMEOUT_MS` above twice that (for example `45000`). The client sends no OpenRouter-only headers.
 
 ## What the LLM is for
 
@@ -121,6 +120,9 @@ The model may only make a step one level cheaper (`learn` to `review`, or `revie
 | Hallucinated skill id twice | "The agent named a skill that is not in the catalog. Nothing was changed." | `a_hallucinated_id_twice_is_not_usable` |
 | Chaos `bad_ids` | The same unknown-skill notice. The provider is not called | `chaos_bad_ids_names_an_unknown_skill` |
 | Rule violation (two levels, a started step, no curated transfer, a bad source, a duplicate) | "The reply was not usable." | `adjustments_that_break_the_rules_are_not_usable` |
+| Two-level jump, then a repair that fixes or leaves out the item | The first reply goes back as the model's own turn. The repaired proposal is shown with Apply | `a_two_level_jump_is_repaired_and_the_proposal_shows` |
+| The same two-level jump after the repair | "The reply was not usable." | `the_same_jump_after_the_repair_is_still_not_usable` |
+| A repair that leaves out every item | "The agent found nothing to change." No Apply and no new revision | `a_repair_that_leaves_out_every_item_changes_nothing` |
 
 ## Demo controls
 

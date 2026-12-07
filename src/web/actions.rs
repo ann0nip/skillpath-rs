@@ -27,7 +27,8 @@ pub struct ProfileForm {
 
 #[derive(Debug, serde::Deserialize)]
 pub struct SkillForm {
-    /// Typed text from the picker. A name or an unknown id is rejected.
+    /// Typed text from the picker: an exact skill name or a skill id. Any
+    /// other text is rejected.
     pub skill_id: String,
     pub level: String,
     pub years: Option<String>,
@@ -355,14 +356,14 @@ pub async fn cant_today(state: &AppState, form: RevisionForm) -> Result<Apply, A
         .await
 }
 
+/// The skill named in the form: an exact catalog name, as the picker fills it
+/// in, or a skill id. Anything else asks for a pick from the list.
 fn picked_skill(state: &AppState, raw: &str) -> Result<crate::domain::SkillId, AppError> {
-    let Ok(id) = raw.trim().parse::<u32>() else {
-        return Err(AppError::Form("Pick a skill from the list."));
+    let picked = match raw.trim().parse::<u32>() {
+        Ok(id) => state.catalog.skill_id(id),
+        Err(_) => state.catalog.skill_named(raw),
     };
-    state
-        .catalog
-        .skill_id(id)
-        .ok_or(AppError::Form("Pick a skill from the list."))
+    picked.ok_or(AppError::Form("Pick a skill from the list."))
 }
 
 fn set_profile_goal(memory: &mut Memory, goal_id: crate::domain::GoalId) {

@@ -2,6 +2,8 @@
 
 :root {
   --wide: 72rem;
+  /* Room for the sticky header: one row wide, two rows once it wraps. */
+  --header-h: 4.5rem;
   --pad: 1.5rem;
   --bg: #f4f5f8;
   --surface: #ffffff;
@@ -53,7 +55,7 @@
 
 * { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--header-h) + 1rem); }
 
 body {
   margin: 0;
@@ -127,7 +129,11 @@ main {
 
 /* Header and the capability steps */
 
+/* Sticky, so the five capabilities stay in reach while a page scrolls. */
 .site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -467,7 +473,7 @@ button.ghost:hover { background: var(--danger-soft); border-color: var(--danger-
   gap: 1.25rem;
   align-items: start;
 }
-.profile-aside { display: grid; gap: 1rem; position: sticky; top: 1rem; }
+.profile-aside { display: grid; gap: 1rem; position: sticky; top: calc(var(--header-h) + 1rem); }
 .profile-aside h2 { font-size: 1.05rem; }
 
 #profile-live { display: grid; gap: 1rem; }
@@ -623,8 +629,8 @@ button.ghost:hover { background: var(--danger-soft); border-color: var(--danger-
 .path-aside {
   grid-area: aside;
   position: sticky;
-  top: 1rem;
-  max-height: calc(100vh - 2rem);
+  top: calc(var(--header-h) + 1rem);
+  max-height: calc(100vh - var(--header-h) - 2rem);
   overflow-y: auto;
   border-radius: var(--radius);
 }
@@ -1100,6 +1106,10 @@ footer.demo {
 
 /* Narrow screens */
 
+@media (max-width: 1240px) {
+  :root { --header-h: 8rem; }
+}
+
 @media (max-width: 1080px) {
   .header-inner { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .header-inner nav { min-width: 0; }
@@ -1121,6 +1131,9 @@ footer.demo {
 @media (max-width: 640px) {
   :root { --pad: 1rem; }
   .step-cap, .brand small { display: none; }
+  /* The wrapped header is too tall to keep on a small screen. */
+  :root { --header-h: 0rem; }
+  .site-header { position: static; }
   .steps { flex-wrap: wrap; overflow: visible; }
   .steps li + li::before { display: none; }
   .steps a { padding-right: 0.55rem; }
