@@ -80,7 +80,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Server-rendered askama + htmx UI. This supersedes the interface part of D2. JSON files remain the storage format.
 - **Why:** One Rust process renders the pages and the partial updates. No second codebase, and degraded mode can show badges in the same UI.
 - **Agent's role:** The design reviews picked this interface. The agent records the decision; the pages are not part of this change.
-- **Commits:** `4786f6c`, `2ffeb22`, `738286e`, `15dd207`, `32d4861`, `f6d8370`, `d9c53a3`, `b25b4ec`, `95ca158`, `91a506a`, `6c804ab`, `866479f`, `6630383`, `a0e0a73`, `e203415`, `8870521`, `b539e53`, `b93162f`, `c6e1c29`, `51beec2`, `849eca7`, `7be95be`
+- **Commits:** `4786f6c`, `2ffeb22`, `738286e`, `15dd207`, `32d4861`, `f6d8370`, `d9c53a3`, `b25b4ec`, `95ca158`, `91a506a`, `6c804ab`, `866479f`, `6630383`, `a0e0a73`, `e203415`, `8870521`, `b539e53`, `b93162f`, `c6e1c29`, `51beec2`, `849eca7`, `7be95be`, `652eaa5`
 - **Looking back:** It held: the askama + htmx pages shipped in PR #13 and the path coach in #14, and the only JavaScript is the vendored htmx file plus a short htmx config.
 
 ---
@@ -135,7 +135,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** #[async_trait] trait Llm: Send + Sync, decorators generic over the inner client. No key builds no client ("LLM not configured, running on rules"). HTTP 401/403 is not retried and calls stop until restart or the chaos reset ("LLM key rejected, running on rules"). The provider body is never logged. xAI only; Ollama is dropped. The client stays OpenAI-compatible.
 - **Why:** The decorators stay small and testable with a mock, and async-trait is what lets AppState hold Arc<dyn Llm>. A missing or rejected key must not panic. One provider keeps the demo on the same path as the client.
 - **Agent's role:** The brief fixed the decision. The agent wrote the stack and the mock tests. The developer makes the one real xAI call before merge.
-- **Commits:** `9f64c0a`, `20abbba`, `367d811`, `a1cc0d4`, `692bc3f`, `30f4208`, `f2fc8fd`, `0bd3a3b`, `43acb47`, `856a3c3`, `5a213e3`, `0cb44f7`, `1419e39`, `1458de3`, `9199d3f`, `9ac8bc7`, `2cdd499`, `058b256`, `070a562`, `9c0b42e`, `c734ec0`, `c7371a5`
+- **Commits:** `9f64c0a`, `20abbba`, `367d811`, `a1cc0d4`, `692bc3f`, `30f4208`, `f2fc8fd`, `0bd3a3b`, `43acb47`, `856a3c3`, `5a213e3`, `0cb44f7`, `1419e39`, `1458de3`, `9199d3f`, `9ac8bc7`, `2cdd499`, `058b256`, `070a562`, `9c0b42e`, `c734ec0`, `c7371a5`, `45b9b5d`
 - **Looking back:** Partly: the async-trait decorators and the no-key and rejected-key paths held, but a live call in the PR #12 review showed a wrong xAI key comes back as HTTP 400, not 401/403 (692bc3f), and the xAI-only choice gave way to local Ollama in D8 and OpenRouter in D9.
 - **Design:** DESIGN_v2 no longer lists Ollama as a provider. The client stays OpenAI-compatible.
 
