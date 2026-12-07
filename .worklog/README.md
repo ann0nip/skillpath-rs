@@ -37,8 +37,8 @@ The first command should list the commits for that decision. The second should s
 |---|---|
 | Stack you built in | Rust |
 | Interface (API, CLI, UI, other) | Web UI (axum + askama + htmx) |
-| Coding agent(s) and model(s) | Cursor cloud agents (grok-4.7) for feature batches and setup PRs #4 and #6; Claude Code (Claude Opus 5.5) for setup PRs #5 and #7, reviews and audits |
-| LLM used in the agent feature | OpenAI-compatible client: OpenRouter x-ai/grok-4.20 for the demo; local Ollama for development and tests; mock in tests |
+| Coding agent(s) and model(s) | Cursor cloud agents (grok-4.7) for batch 1, the feature batches (PRs #10–#15) and setup PRs #4 and #6; Claude Code (Claude Opus 5.5) for setup PRs #5, #7 and #8, S0 (#9), PRs #16 onward, reviews and audits |
+| LLM used in the agent feature | OpenAI-compatible client: local Ollama qwen2.5:7b for the demo and development; OpenRouter x-ai/grok-4.20 set up (D9) but not used for the video; mock in tests |
 | Extensions built, if any | None |
 
 ## Decisions
@@ -53,7 +53,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** Result+thiserror give typed, idiomatic error handling perfect for LLM failures. Clippy enforces idiomatic patterns judges require. Compiler catches agent mistakes early in unfamiliar territory. Trade-off: steeper learning curve, slower iteration, longer compile times vs Elixir's fast feedback.
 - **Agent's role:** Human brief: Rust over Elixir chosen by human on agent's recommendation. Agent set up project structure and implemented foundation.
 - **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`, `a469e08`
-- **Looking back:** It held: all five capabilities shipped in Rust with typed errors and no unwrap outside tests, and the compiler, clippy -D warnings and the tests (202 by the end) gated every agent PR.
+- **Looking back:** It held: all five capabilities shipped in Rust with typed errors and no unwrap outside tests, and the compiler, clippy -D warnings and the tests (217 by the end) gated every agent PR.
 
 ---
 
@@ -67,7 +67,7 @@ The first command should list the commits for that decision. The second should s
 - **Why:** axum integrates with tokio ecosystem (consistency), async-first matches Rust async patterns, middleware composition enables future auth/validation layers. JSON files defer database choice until domain model stabilizes (batch 2+). Trade-off: JSON file locks limit concurrency, but profile operations are low-volume in a learning hackathon service.
 - **Agent's role:** Agent proposed this stack, human accepted. Agent implemented server skeleton and health endpoint.
 - **Commits:** `ed0f5d0`, `ad10fdd`, `f75361d`, `d8dd090`, `a469e08`, `ab12fdd`, `bd84c85`, `e79d81d`
-- **Looking back:** It held: axum stayed (0.7.5 became 0.8 in S0) and one JSON file under var/ still holds the profile and plan revisions, though the 2g audit found it written inside async handlers while a std RwLock guard is held.
+- **Looking back:** It held: axum stayed (0.7.5 became 0.8 in S0) and one JSON file under var/ still holds the profile and plan revisions, though the 2g audit found it written inside async handlers while a std RwLock guard is held; PR #18 moved the write to `spawn_blocking`, outside that lock (3e4ee23, f74c9d4).
 
 ---
 
@@ -166,13 +166,11 @@ The first command should list the commits for that decision. The second should s
 - **Why:** The video needs a hosted xAI model, the developer has an OpenRouter key, and the client already speaks the OpenAI-compatible API. Compiled defaults stay `https://api.x.ai/v1` and `grok-4.20-0309-non-reasoning`. The id was taken from the OpenRouter models list on 2026-12-06 (canonical slug `x-ai/grok-4.20-20260309`). Confirm it before recording.
 - **Agent's role:** The brief fixed the provider. The developer confirms the model id and supplies the key only when recording.
 - **Commits:** `70302e3`, `8e6f7d9`, `2feb821`, `33df7ee`, `6451894`, `db764f7`
-- **Looking back:** It is set up in PR #15, and the 2g audit found `x-ai/grok-4.20` live on OpenRouter on 2026-12-06, but no review or audit ran a live call through it.
+- **Looking back:** It did not hold for the video. It is set up in PR #15, and the 2g audit found `x-ai/grok-4.20` live on OpenRouter on 2026-12-06, but no review or audit ran a live call through it. Before the recording, the Grok agent that coordinated the work, and was to record the demo, ran out of tokens; the developer had Claude Code record it on local `qwen2.5:7b`, D8's demo model.
 
 ---
 
 ## Anything else
-
-Optional: known limitations, shortcuts you took because of the five-day window, or what you'd build next.
 
 Permanent history slips, left as committed:
 
