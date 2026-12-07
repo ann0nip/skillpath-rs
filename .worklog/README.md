@@ -170,20 +170,28 @@ The first command should list the commits for that decision. The second should s
 
 ---
 
+### D10. A cited skill needs two years
+
+- **When:** day 4
+- **Area:** agent feature
+- **Context:** The live coach eval (`docs/eval/`) gave a learner with one year in each skill the same four cuts as the demo profile, on all three local models, though the prompt asks the model to weigh years.
+- **Options considered:** Leave it as a known limit; ask for it more firmly in the prompt; a rule in Rust.
+- **Choice:** A cited skill must be known and, when years are set, have at least 2 (`MIN_SOURCE_YEARS`). Rust refuses a newer source with a repair message that names its years, and the prompt does not offer a step whose only sources are newer. A skill without years is judged by its level, as before.
+- **Why:** In the same eval the model's first reply broke the prompt's own rules in 15 of 20 actions, so only a rule holds. It keeps D8's split: rules decide what may change, and the model explains why.
+- **Agent's role:** Claude Code found the gap with the eval, proposed the rule, and wrote it with tests. The developer chose the 2-year threshold and kept skills without years working as before.
+- **Commits:**
+
+---
+
 ## Anything else
 
 Permanent history slips, left as committed:
 
-- D1, D2, and D4 entries landed after their first trailer commits.
-- Hash-fill commits `a469e08` and `2ffeb22` carry Decision trailers.
-- Batch 1 commits have no Agent trailer.
+- D1, D2, and D4 entries landed after their first trailer commits, and hash-fill commits `a469e08` and `2ffeb22` carry Decision trailers.
+- Batch 1 commits have no Agent trailer, and `597ff38` and `2fe92a4` carry `Agent: claude-code` instead of `Agent: Claude Code`, a slip in the brief; not amended.
 - An unanchored decision search also matches `b7adb99` for D3 and D4.
 - The commit on main that added the Claude Code review skill (`2c13339`) carries `Agent: Grok`, but Claude Code wrote it; kept as is because history is not rewritten.
-- `9bc9249` (pre-commit hook) implements D5 but has no `Decision: D5` trailer; kept as is.
-- Review-fix commits `32b8ef9` through `85fc26d` (10 commits) change D5's guards and carry no `Decision: D5` trailer. An earlier line about this was added in `fb1a264` and removed in `48acb8a`.
-- In some commits the `Decision:` trailer is followed by a platform-added `Co-authored-by` line, so it is not the last line; the anchored grep (`Decision: Dn$`) still finds them all.
-- `597ff38` and `2fe92a4` carry `Agent: claude-code` instead of `Agent: Claude Code`, a slip in the brief; not amended.
-- Correction to the trailer line added in `814e055`: in most `Decision:` commits the next line is `Agent:`, as AGENTS.md asks, and a platform-added `Co-authored-by` line may come after it. Only the batch 1 commits, which have no `Agent:` trailer, have `Co-authored-by` right after `Decision:`.
+- These commits carry out D5 without a `Decision: D5` trailer, so D5's Commits list leaves them out: `9bc9249` (the pre-commit hook); review fixes `32b8ef9` through `85fc26d` (10 commits; an earlier line about them was added in `fb1a264` and removed in `48acb8a`); and `f2889b7`, `1e3edc8` and `c5c6509`, which extend the redaction guards.
+- The `Decision:` trailer is not always the last line. In most `Decision:` commits the next line is `Agent:`, as AGENTS.md asks, and a platform-added `Co-authored-by` line may come after it; only the batch 1 commits, which have no `Agent:` trailer, have `Co-authored-by` right after `Decision:`. The anchored grep (`Decision: Dn$`) still finds them all.
 - D6 lists no options. Those discussed: the LLM plans with rules as fallback (v1) or a deterministic core with the LLM as advisor (v2); `SkillId(String)` as the design sketched or a `u32` newtype that follows the starter ids; v1's auto-upgrade with undo or append-only revisions with one semantic diff; a flat Rust track with a narrower Easy rule or grouping parents 2011-2013.
 - Two GitHub-made commits, the initial commit `5954dd7` and the PR #3 merge `bce0b0e`, carry a personal author email; left as is because rewriting history is forbidden.
-- `f2889b7`, `1e3edc8` and `c5c6509` extend D5's redaction guards but carry no `Decision: D5` trailer, so D5's Commits list stays as is.

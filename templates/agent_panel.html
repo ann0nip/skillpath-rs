@@ -30,7 +30,7 @@
     {% else %}
       <p class="coach-lede">The rules path is complete on its own. The coach asks an LLM which steps a skill you know can make cheaper.</p>
       <ol class="coach-how">
-        <li>The model proposes, citing a curated transfer.</li>
+        <li>The model proposes, citing a curated transfer from a skill you know. With years set, that skill needs at least 2.</li>
         <li>Rust checks every id and change, and keeps the rules path if the reply fails.</li>
         <li>Nothing changes until you press Apply.</li>
       </ol>

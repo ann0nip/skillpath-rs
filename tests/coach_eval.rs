@@ -74,8 +74,8 @@ const CASES: &[Case] = &[
         name: "junior",
         goal: "rust-backend",
         skills: JUNIOR_DEV,
-        expect: "The same skills at one year each. The same steps can change, so any \
-                 difference from demo is the model weighing years.",
+        expect: "The same skills at one year each. A cited skill needs at least two \
+                 years, so no step can change.",
     },
     Case {
         name: "typescript-only",

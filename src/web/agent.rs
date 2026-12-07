@@ -5,8 +5,8 @@ use super::banner::STALE_NOTICE;
 use super::error::AppError;
 use super::AppState;
 use crate::domain::{
-    apply_adjustments, check_adjustments, Action, Adjustment, AdjustmentProblem, Catalog, Level,
-    Origin, Plan, Profile, SkillId, SkillMeta, Strength,
+    apply_adjustments, can_justify, check_adjustments, Action, Adjustment, AdjustmentProblem,
+    Catalog, Level, Origin, Plan, Profile, SkillId, SkillMeta, Strength,
 };
 use crate::llm::{
     clip, run_task_within, AdviceFailure, AdviceOrigin, ProposalValidator, RepairIssue, Task,
@@ -286,7 +286,7 @@ fn transfer_note(
 ) -> String {
     let mut notes = Vec::new();
     for transfer in &meta.transfers_from {
-        if transfer.from == target || !profile.level(transfer.from).is_known() {
+        if transfer.from == target || !can_justify(profile, transfer.from) {
             continue;
         }
         let name = catalog.skill_name(transfer.from).unwrap_or("a known skill");
@@ -359,8 +359,8 @@ fn level_name(level: Level) -> &'static str {
 mod tests {
     use super::{user_text, AgentReply, WireAdjustment};
     use crate::domain::{
-        plan_goal, Action, AdjustmentProblem, Availability, Catalog, Level, Origin, Plan, Profile,
-        ProfileSkill,
+        can_justify, plan_goal, Action, AdjustmentProblem, Availability, Catalog, Level, Origin,
+        Plan, Profile, ProfileSkill,
     };
     use crate::llm::RepairIssue;
     use chrono::NaiveDate;
@@ -455,7 +455,7 @@ mod tests {
         for step in &plan.steps {
             let meta = catalog.meta(step.skill_id).expect("meta");
             let known_transfer = meta.transfers_from.iter().any(|transfer| {
-                transfer.from != step.skill_id && profile.level(transfer.from).is_known()
+                transfer.from != step.skill_id && can_justify(&profile, transfer.from)
             });
             let open = matches!(step.action, Action::Learn | Action::Review);
             let id = step.skill_id.get();
@@ -511,6 +511,25 @@ mod tests {
         for id in &offered[4..] {
             assert!(listed(&after, *id), "{id}:\n{after}");
         }
+    }
+
+    #[test]
+    fn a_learner_with_one_year_in_each_source_is_offered_no_step() {
+        let catalog = embedded();
+        let junior: Vec<(u32, Level, Option<u16>)> = DEMO
+            .iter()
+            .map(|&(id, level, _)| (id, level, Some(1)))
+            .collect();
+        let profile = learner(&catalog, "rust-backend", &junior);
+        let prompt = user_text(&catalog, &profile, &rules_plan(&catalog, &profile));
+        assert!(
+            prompt.contains("- 26 TypeScript, working, 1 years\n"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.ends_with("\nAdjustable steps:\n- none\n"),
+            "{prompt}"
+        );
     }
 
     #[test]
@@ -584,6 +603,24 @@ mod tests {
         assert!(
             line.ends_with("transfer from 1 One (partial): one carries over"),
             "{line}"
+        );
+    }
+
+    #[test]
+    fn a_source_with_too_few_years_is_left_out_of_the_note() {
+        let catalog = wide_catalog();
+        let profile = learner(
+            &catalog,
+            "g",
+            &[(1, Level::Working, Some(1)), (4, Level::Working, Some(5))],
+        );
+        let prompt = user_text(&catalog, &profile, &rules_plan(&catalog, &profile));
+        let lines = adjustable_lines(&prompt);
+        assert_eq!(lines.len(), 1, "{prompt}");
+        assert!(lines[0].starts_with("- 2 Two, "), "{prompt}");
+        assert!(
+            lines[0].ends_with("transfer from 4 Four (partial): four carries over"),
+            "{prompt}"
         );
     }
 

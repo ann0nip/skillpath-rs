@@ -15,9 +15,9 @@ cargo mutants -f src/domain/adjust.rs -f src/llm/parse.rs -f src/llm/advise.rs \
 The five files are the coach's checks and the failure stack. They give 206 mutants, and 50 of them do not compile.
 
 - Before, on `main` at `de019a1`: 108 caught, 44 missed, 4 timeouts.
-- After `ad40dc5`: 141 caught, 12 missed, 3 timeouts.
+- After `1c9dc8c`: 141 caught, 12 missed, 3 timeouts.
 
-Most of the 44 were in the prompt. No test read the text the model gets, so the claim in the README that a step without a curated transfer is not sent was not checked. `ad40dc5` adds tests for the prompt, for the repair message when a cited skill is neither a source nor known, and for the retry backoff.
+Most of the 44 were in the prompt. No test read the text the model gets, so the claim in the README that a step without a curated transfer is not sent was not checked. `1c9dc8c` adds tests for the prompt, for the repair message when a cited skill is neither a source nor known, and for the retry backoff.
 
 The 12 that are left, and why each stays:
 

@@ -10,7 +10,10 @@ mod plan;
 mod revision;
 mod types;
 
-pub use adjust::{apply_adjustments, check_adjustments, Adjustment, AdjustmentProblem};
+pub use adjust::{
+    apply_adjustments, can_justify, check_adjustments, Adjustment, AdjustmentProblem,
+    MIN_SOURCE_YEARS,
+};
 pub use catalog::{Catalog, DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES};
 pub use diff::{diff, PlanDiff, StepChange};
 pub use error::{CatalogError, PlanError};

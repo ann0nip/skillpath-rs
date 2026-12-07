@@ -214,4 +214,13 @@ impl Profile {
             .max()
             .unwrap_or(Level::None)
     }
+
+    /// The most years listed for a skill, or `None` when no entry gives years.
+    pub fn years(&self, id: SkillId) -> Option<u16> {
+        self.skills
+            .iter()
+            .filter(|skill| skill.skill_id == id)
+            .filter_map(|skill| skill.years)
+            .max()
+    }
 }

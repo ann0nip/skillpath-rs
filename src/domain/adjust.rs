@@ -62,6 +62,11 @@ pub enum AdjustmentProblem {
     #[error("skill {0} is not a skill you already know")]
     BecauseNotKnown(SkillId),
 
+    #[error(
+        "skill {because} has too few years ({years}); a cited skill needs at least {MIN_SOURCE_YEARS}"
+    )]
+    TooFewYears { because: SkillId, years: u16 },
+
     #[error("the reason for skill {0} is empty")]
     EmptyReason(SkillId),
 
@@ -176,6 +181,15 @@ fn classify_because(
         .transfers_from
         .iter()
         .any(|transfer| transfer.from == because);
+    if listed && profile.level(because).is_known() {
+        if let Some(years) = profile
+            .years(because)
+            .filter(|years| *years < MIN_SOURCE_YEARS)
+        {
+            problems.push(AdjustmentProblem::TooFewYears { because, years });
+            return;
+        }
+    }
     let sources = known_sources(meta, profile, skill);
     if sources.is_empty() {
         problems.push(AdjustmentProblem::NoKnownTransfer(skill));
@@ -192,13 +206,26 @@ fn classify_because(
 }
 
 /// Curated transfer sources the learner already knows, excluding the step itself.
+/// The fewest years with a skill that let it justify a cheaper step. A skill
+/// listed without years is judged by its level alone.
+pub const MIN_SOURCE_YEARS: u16 = 2;
+
+/// Whether the coach may cite `source`: the learner knows it (working or
+/// better) and, when years are set, has at least [`MIN_SOURCE_YEARS`] of them.
+pub fn can_justify(profile: &Profile, source: SkillId) -> bool {
+    profile.level(source).is_known()
+        && profile
+            .years(source)
+            .is_none_or(|years| years >= MIN_SOURCE_YEARS)
+}
+
 fn known_sources(meta: &SkillMeta, profile: &Profile, target: SkillId) -> Vec<SkillId> {
     let mut sources = Vec::new();
     for transfer in &meta.transfers_from {
         if transfer.from == target {
             continue;
         }
-        if profile.level(transfer.from).is_known() && !sources.contains(&transfer.from) {
+        if can_justify(profile, transfer.from) && !sources.contains(&transfer.from) {
             sources.push(transfer.from);
         }
     }
@@ -567,6 +594,64 @@ mod tests {
                 because: SkillId(3),
             }]
         );
+    }
+
+    fn with_years(mut profile: Profile, id: u32, years: u16) -> Profile {
+        for skill in &mut profile.skills {
+            if skill.skill_id == SkillId(id) {
+                skill.years = Some(years);
+            }
+        }
+        profile
+    }
+
+    #[test]
+    fn a_source_with_one_year_cannot_justify_a_change() {
+        let found = check_adjustments(
+            &sample_plan(),
+            &with_years(learner(), 1, 1),
+            &catalog(),
+            &[change(2, Action::Review, 1, "one year of TypeScript")],
+        )
+        .expect_err("too few years");
+        assert_eq!(
+            found,
+            vec![AdjustmentProblem::TooFewYears {
+                because: SkillId(1),
+                years: 1,
+            }]
+        );
+        assert_eq!(
+            found[0].to_string(),
+            "skill 1 has too few years (1); a cited skill needs at least 2"
+        );
+    }
+
+    #[test]
+    fn a_source_with_two_years_or_no_years_can_justify_a_change() {
+        for profile in [with_years(learner(), 1, 2), learner()] {
+            let found = check_adjustments(
+                &sample_plan(),
+                &profile,
+                &catalog(),
+                &[change(2, Action::Review, 1, "enough TypeScript")],
+            );
+            assert_eq!(found, Ok(()), "{profile:?}");
+        }
+    }
+
+    /// Skill 1 is the only known source of Traits, and it is too new, so
+    /// Traits has no source the coach may cite.
+    #[test]
+    fn a_step_whose_known_sources_are_too_new_has_no_known_transfer() {
+        let found = check_adjustments(
+            &sample_plan(),
+            &with_years(learner(), 1, 1),
+            &catalog(),
+            &[change(2, Action::Review, 3, "Rust is not a source")],
+        )
+        .expect_err("no source");
+        assert_eq!(found, vec![AdjustmentProblem::NoKnownTransfer(SkillId(2))]);
     }
 
     #[test]

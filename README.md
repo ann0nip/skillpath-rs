@@ -82,9 +82,9 @@ LLM_API_KEY=
 
 ## What the LLM is for
 
-One capability. On `/path`, "Review my path with the agent" sends the profile skills (id, name, level, and years when they are set) and the adjustable steps of the rules plan (id, name, current action, minutes, and the curated transfer note). It does not send the API key, the saved file, or a step that has no curated transfer from a skill the learner already knows.
+One capability. On `/path`, "Review my path with the agent" sends the profile skills (id, name, level, and years when they are set) and the adjustable steps of the rules plan (id, name, current action, minutes, and the curated transfer note). It does not send the API key, the saved file, or a step whose only curated transfers come from skills the learner does not know, or knows with fewer than 2 years when years are set.
 
-The model may only make a step one level cheaper (`learn` to `review`, or `review` to `skip`) and must cite that known source skill. Rust checks the reply, allows one repair, then keeps the rules path. A failed call or an unusable reply leaves the plan unchanged and the panel says which failure it was. Nothing is stored until Apply, which records one revision. Re-planning drops an unapplied proposal, and drops an applied coach change unless that step already has finished blocks. The rules path stays on screen the whole time.
+The model may only make a step one level cheaper (`learn` to `review`, or `review` to `skip`) and must cite that known source skill. A cited skill with years set needs at least 2 of them (D10). Rust checks the reply, allows one repair, then keeps the rules path. A failed call or an unusable reply leaves the plan unchanged and the panel says which failure it was. Nothing is stored until Apply, which records one revision. Re-planning drops an unapplied proposal, and drops an applied coach change unless that step already has finished blocks. The rules path stays on screen the whole time.
 
 ## Five capabilities
 
@@ -175,7 +175,7 @@ Session logs are under `agent-sessions/`.
 - **PR #14, live run.** Against local `qwen2.5:7b`, two Apply rounds took a step from Learn to Skip, past the one-level rule. A step the coach already changed is now refused (`0cc6379`). Review: `agent-sessions/2026-12-06_batch-2d_claude_2.jsonl`.
 - **PR #12, live call.** A wrong xAI key comes back as HTTP 400, not 401 or 403, so the client did not treat it as a rejected key. A 400 that names the API key now does (`692bc3f`). Review: `agent-sessions/2026-12-05_batch-2b_claude.jsonl`.
 - **Audit 2g, then PR #18.** A read-only audit of `main` rated idiomatic Rust a risk: file writes under a std `RwLock` guard in async handlers, too many clones, and a `ParseError` with neither `Display` nor `Error`. PR #18 is the refactor that followed, one commit per item ([reviews](../../pull/18)). Audit: `agent-sessions/2026-12-06_batch-2g_claude.jsonl`.
-- **Mutation run, batch 2n.** `cargo-mutants` left 44 of 206 mutants alive in the coach and failure-handling files. Most were in the prompt the model sees, which no test read. `ad40dc5` adds those tests ([docs/eval](docs/eval/README.md)).
+- **Mutation run, batch 2n.** `cargo-mutants` left 44 of 206 mutants alive in the coach and failure-handling files. Most were in the prompt the model sees, which no test read. `1c9dc8c` adds those tests ([docs/eval](docs/eval/README.md)).
 - **Coach eval, batch 2n.** Across 3 local models, no applied proposal broke the plan. With `qwen2.5:7b`, 15 of 20 actions needed the one repair, and the models gave a 1-year learner the same cuts as an 8-year one ([docs/eval](docs/eval/README.md)).
 
 ## Set up with an agent
