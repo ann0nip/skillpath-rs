@@ -40,6 +40,7 @@
 | 2026-12-07_batch-2k_claude_2.jsonl | claude | 2k | #20 | PR #20 re-review after the fixes, posted on the PR; re-exported from its transcript because the hook ran an older script |
 | 2026-12-07_batch-2m_claude.jsonl | claude | 2m | #23 | The Step C, D and F briefs and the review list in the README; exported from a hand-edited copy (see REDACTION.md) |
 | 2026-12-07_batch-2m_claude_2.jsonl | claude | 2m | #23 | PR #23 review, posted on the PR |
+| 2026-12-07_batch-2n_claude.jsonl | claude | 2n | #24 | Mutation run and its tests, the live coach eval on three local models, and D10 (a cited skill needs two years); exported from a hand-edited copy (see REDACTION.md) |
 
 Every Claude log above was re-redacted on 2026-12-06 by re-exporting it from its transcript, after the PR #19 review: the remote session id in `bridgeSessionId` became `<id>`, and the `api-request-shape` and `api-request-blob` records, which held the harness system prompt and the global user instructions, were dropped.
 

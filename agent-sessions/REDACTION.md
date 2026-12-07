@@ -23,6 +23,8 @@ Screenshots never reach an export: a session that has them is exported from a ha
 
 The copy for the 2m work session starts after an opening exchange that was not about this repo and ends before an unrelated status line setup. A search output that listed files from other projects is `[output omitted: ...]`, and two phrases in its plan that pointed at the opening exchange were reworded.
 
+The copy for the 2n session starts after an exchange that was not about this repo and ends after the D10 hash-fill commit. It leaves out a later exchange about which sessions to include, with a first export of them that was redone; in that exchange the developer also approved D10 and its two-year threshold. Where the rest of the session dealt with content left out of the sessions, the text, the reasoning, the command or its output is `[... omitted: it dealt with content left out of the sessions]`. A search output that listed files from other projects is `[output omitted: ...]`.
+
 Actions run and job IDs, review and comment IDs, commit hashes and req_/msg_/toolu_ ids are kept because they are repo or request objects, not people, accounts or private sessions; use var/redact-extra.txt to drop specific IDs anyway.
 
 Examples that must not survive an export: `/Users/<name>`, `/home/<name>`, and `test@example.com`.
