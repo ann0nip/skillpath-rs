@@ -135,7 +135,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** #[async_trait] trait Llm: Send + Sync, decorators generic over the inner client. No key builds no client ("LLM not configured, running on rules"). HTTP 401/403 is not retried and calls stop until restart or the chaos reset ("LLM key rejected, running on rules"). The provider body is never logged. xAI only; Ollama is dropped. The client stays OpenAI-compatible.
 - **Why:** The decorators stay small and testable with a mock, and async-trait is what lets AppState hold Arc<dyn Llm>. A missing or rejected key must not panic. One provider keeps the demo on the same path as the client.
 - **Agent's role:** The brief fixed the decision. The agent wrote the stack and the mock tests. The developer makes the one real xAI call before merge.
-- **Commits:** `9f64c0a`, `20abbba`, `367d811`, `a1cc0d4`, `692bc3f`, `30f4208`, `f2fc8fd`, `0bd3a3b`, `43acb47`, `856a3c3`, `5a213e3`, `0cb44f7`, `1419e39`, `1458de3`, `9199d3f`, `9ac8bc7`, `2cdd499`, `058b256`, `070a562`, `9c0b42e`, `c734ec0`, `c7371a5`, `45b9b5d`
+- **Commits:** `9f64c0a`, `20abbba`, `367d811`, `a1cc0d4`, `692bc3f`, `30f4208`, `f2fc8fd`, `0bd3a3b`, `43acb47`, `856a3c3`, `5a213e3`, `0cb44f7`, `1419e39`, `1458de3`, `9199d3f`, `9ac8bc7`, `2cdd499`, `058b256`, `070a562`, `9c0b42e`, `c734ec0`, `c7371a5`, `45b9b5d`, `9aae83a`, `7cf4a8c`
 - **Looking back:** Partly: the async-trait decorators and the no-key and rejected-key paths held, but a live call in the PR #12 review showed a wrong xAI key comes back as HTTP 400, not 401/403 (692bc3f), and the xAI-only choice gave way to local Ollama in D8 and OpenRouter in D9.
 - **Design:** DESIGN_v2 no longer lists Ollama as a provider. The client stays OpenAI-compatible.
 
@@ -150,7 +150,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** The rules path renders first. The coach may only cheapen a step by one level, and only when a curated transfer comes from a skill the learner already knows. Rust checks the reply, allows one repair, then keeps the rules path. The learner presses Apply. The same OpenAI-compatible client can point at local Ollama, OpenRouter, or xAI. The demo model is local Ollama `qwen2.5:7b`, unless an OpenRouter key is used. This replaces D7's provider choice (xAI only; Ollama is dropped).
 - **Why:** Grounded, bounded, easy to show, and safe to fail. A bad reply cannot add steps or replace the plan.
 - **Agent's role:** The brief fixed the scope. The agent wired the coach into `/path`, the checks, and a notice for each failure. The developer runs the local model.
-- **Commits:** `7540725`, `2cdd499`, `42b68f8`, `7ef53a0`, `cd24c3c`, `0cc6379`, `9cf02f1`, `91d90fa`, `3770722`, `738a34d`, `0d0f6ef`, `afcb344`, `15f5a0d`, `c734ec0`, `082580d`, `18d3d93`, `254e0ac`, `c33838c`, `c7371a5`
+- **Commits:** `7540725`, `2cdd499`, `42b68f8`, `7ef53a0`, `cd24c3c`, `0cc6379`, `9cf02f1`, `91d90fa`, `3770722`, `738a34d`, `0d0f6ef`, `afcb344`, `15f5a0d`, `c734ec0`, `082580d`, `18d3d93`, `254e0ac`, `c33838c`, `c7371a5`, `9aae83a`, `7cf4a8c`
 - **Looking back:** It shipped in PR #14 after a live run against local `qwen2.5:7b` in its review showed two Apply rounds could take a step from Learn to Skip, past the one-level rule; the fix refuses a step the coach already changed, with tests.
 - **Fallback:** Rules first, one repair, a typed notice per failure, an overall time limit, the banner read from the stack, and a chaos toggle that resets the breaker.
 
