@@ -142,6 +142,8 @@ scripts/check-worklog.sh
 
 CI also runs `scripts/tests/run.sh` (session export tests), gitleaks, and `scripts/check-redaction.sh` plus `scripts/check-worklog.sh` on macOS bash 3.2.
 
+Two checks run outside CI; [docs/eval/](docs/eval/README.md) has the commands and results. A `cargo-mutants` run over the coach and failure-handling files catches 141 of the 153 mutants that compile, and the page explains each of the other 12. The live coach eval, `tests/coach_eval.rs`, is ignored by default. It asks a real model about four profiles and checks every applied proposal against the rules plan.
+
 ## How the agent was steered
 
 The developer's home stack is TypeScript (D1 in `.worklog/README.md`).
@@ -173,6 +175,8 @@ Session logs are under `agent-sessions/`.
 - **PR #14, live run.** Against local `qwen2.5:7b`, two Apply rounds took a step from Learn to Skip, past the one-level rule. A step the coach already changed is now refused (`0cc6379`). Review: `agent-sessions/2026-12-06_batch-2d_claude_2.jsonl`.
 - **PR #12, live call.** A wrong xAI key comes back as HTTP 400, not 401 or 403, so the client did not treat it as a rejected key. A 400 that names the API key now does (`692bc3f`). Review: `agent-sessions/2026-12-05_batch-2b_claude.jsonl`.
 - **Audit 2g, then PR #18.** A read-only audit of `main` rated idiomatic Rust a risk: file writes under a std `RwLock` guard in async handlers, too many clones, and a `ParseError` with neither `Display` nor `Error`. PR #18 is the refactor that followed, one commit per item ([reviews](../../pull/18)). Audit: `agent-sessions/2026-12-06_batch-2g_claude.jsonl`.
+- **Mutation run, batch 2n.** `cargo-mutants` left 44 of 206 mutants alive in the coach and failure-handling files. Most were in the prompt the model sees, which no test read. `ad40dc5` adds those tests ([docs/eval](docs/eval/README.md)).
+- **Coach eval, batch 2n.** Across 3 local models, no applied proposal broke the plan. With `qwen2.5:7b`, 15 of 20 actions needed the one repair, and the models gave a 1-year learner the same cuts as an 8-year one ([docs/eval](docs/eval/README.md)).
 
 ## Set up with an agent
 
@@ -224,7 +228,8 @@ Review the file by eye, then commit it. `scripts/check-redaction.sh` scans track
 │   └── llm/             # LLM advisor: client, decorators, parser, agent loop
 ├── templates/           # Askama pages
 ├── assets/              # Vendored htmx
-├── docs/                # Challenge docs, the design, and three agent briefs
+├── tests/               # Page, agent, and LLM failure tests; the ignored live coach eval
+├── docs/                # Challenge docs, the design, three agent briefs, and the eval results
 ├── agent-sessions/      # Exported session logs and the index
 ├── scripts/             # Redaction, work log, and session export
 ├── .worklog/            # Decision log (judged artifact)
