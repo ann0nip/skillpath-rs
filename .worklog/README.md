@@ -80,7 +80,7 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Server-rendered askama + htmx UI. This supersedes the interface part of D2. JSON files remain the storage format.
 - **Why:** One Rust process renders the pages and the partial updates. No second codebase, and degraded mode can show badges in the same UI.
 - **Agent's role:** The design reviews picked this interface. The agent records the decision; the pages are not part of this change.
-- **Commits:** `4786f6c`, `2ffeb22`, `738286e`, `15dd207`, `32d4861`, `f6d8370`, `d9c53a3`, `b25b4ec`, `95ca158`, `91a506a`, `6c804ab`, `866479f`, `6630383`, `a0e0a73`, `e203415`, `8870521`, `b539e53`, `b93162f`, `c6e1c29`, `51beec2`, `849eca7`
+- **Commits:** `4786f6c`, `2ffeb22`, `738286e`, `15dd207`, `32d4861`, `f6d8370`, `d9c53a3`, `b25b4ec`, `95ca158`, `91a506a`, `6c804ab`, `866479f`, `6630383`, `a0e0a73`, `e203415`, `8870521`, `b539e53`, `b93162f`, `c6e1c29`, `51beec2`, `849eca7`, `7be95be`
 - **Looking back:** It held: the askama + htmx pages shipped in PR #13 and the path coach in #14, and the only JavaScript is the vendored htmx file plus a short htmx config.
 
 ---
