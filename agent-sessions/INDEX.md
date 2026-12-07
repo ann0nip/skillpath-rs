@@ -14,6 +14,7 @@
 | 2026-12-05_batch-setup_cursor.jsonl | cursor | setup | #6 | Session export fixes: session date, account ids, size limit |
 | 2026-12-05_batch-setup_claude_2.jsonl | claude | setup | #6 | Plan review for the session export fixes, and the PR #6 review |
 | 2026-12-05_batch-setup_claude_3.jsonl | claude | setup | #7 | PR #7 review |
+| 2026-12-05_batch-2_claude.jsonl | claude | 2 | #9 | S0: build plan review, then the S0 foundation PR; the hook rejected the batch name S0, so it was exported later as batch 2 |
 | 2026-12-05_batch-2a_claude.jsonl | claude | 2a | #10 | PR #10 review (Step A), posted on the PR |
 | 2026-12-05_batch-2a_claude_2.jsonl | claude | 2a | #10 | PR #10 re-review of the fix commits |
 | 2026-12-05_batch-2c_claude.jsonl | claude | 2c | #11 | Brief C review, then PR #11 review and re-review |
@@ -33,6 +34,8 @@
 | 2026-12-06_batch-2i_claude_2.jsonl | claude | 2i | #18 | PR #18 first review, posted on the PR; exported later because its batch name was rejected |
 | 2026-12-06_batch-2i_claude_3.jsonl | claude | 2i | #18 | PR #18 blocking fix (cancelled store edit) and three nits |
 | 2026-12-06_batch-2j_claude.jsonl | claude | 2j | #19 | PR #19 review and re-review, posted on the PR; also the export fix that drops prompt records and the re-redaction of the Claude logs |
+| 2026-12-06_batch-2j_claude_2.jsonl | claude | 2j | #19 | UI polish work session; exported later from a hand-edited copy (see REDACTION.md) |
+| 2026-12-06_batch-2k_claude.jsonl | claude | 2k | #20, #21 | Coach fix with the real model, the demo recording script, and the 2j and 2k log export; exported later from a hand-edited copy (see REDACTION.md) |
 | 2026-12-07_batch-2k_claude.jsonl | claude | 2k | #20 | PR #20 first review, posted on the PR |
 | 2026-12-07_batch-2k_claude_2.jsonl | claude | 2k | #20 | PR #20 re-review after the fixes, posted on the PR; re-exported from its transcript because the hook ran an older script |
 
@@ -40,6 +43,6 @@ Every Claude log above was re-redacted on 2026-12-06 by re-exporting it from its
 
 There is no `2026-12-06_batch-2h_claude.jsonl`: the session-end hook wrote a session from another tool, unrelated to this repo, under that name, and it was not committed.
 
-PR #7 sessions that discuss the account-object rules are not included: their synthetic test data is blocked by the scan by design.
+PR #7 sessions that discuss the account-object rules are not included: their synthetic test data is blocked by the scan by design. The PR #8 backfill session is not included either: account objects and git SSH signature blocks nested in its JSON fail the scan.
 
-Cursor cloud agent sessions for PRs #9-#15 are not exportable; their trail is in the PR bodies and the `Agent: Cursor cloud agent` trailers.
+Cursor cloud agent sessions for PRs #10-#15 are not exportable; their trail is in the PR bodies and the `Agent: Cursor cloud agent` trailers.

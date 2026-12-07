@@ -19,6 +19,8 @@ An `account` value that is an object or array inside JSON text is not rewritten 
 
 A session stopped by the scan for an account object or array needs a hand edit of a copy of the input, because var/redact-extra.txt does not help.
 
+Screenshots never reach an export: a session that has them is exported from a hand-edited copy in which each image is the text `[screenshot omitted]`. In the copies for the 2j and 2k work sessions, tool outputs that showed an unrelated session file or the list of local capture devices became `[output omitted: ...]`, which names what was dropped.
+
 Actions run and job IDs, review and comment IDs, commit hashes and req_/msg_/toolu_ ids are kept because they are repo or request objects, not people, accounts or private sessions; use var/redact-extra.txt to drop specific IDs anyway.
 
 Examples that must not survive an export: `/Users/<name>`, `/home/<name>`, and `test@example.com`.
