@@ -549,6 +549,26 @@ mod tests {
         assert!(found.contains(&AdjustmentProblem::BecauseNotKnown(SkillId(4))));
     }
 
+    /// The repair names the real problem: Rust is not a source of Traits, so
+    /// whether the learner knows Rust does not matter.
+    #[test]
+    fn a_because_that_is_neither_a_source_nor_known_is_named_as_not_a_source() {
+        let found = check_adjustments(
+            &sample_plan(),
+            &learner(),
+            &catalog(),
+            &[change(2, Action::Review, 3, "Rust is not a source")],
+        )
+        .expect_err("not a source");
+        assert_eq!(
+            found,
+            vec![AdjustmentProblem::BecauseNotSource {
+                skill: SkillId(2),
+                because: SkillId(3),
+            }]
+        );
+    }
+
     #[test]
     fn a_step_cannot_cite_itself() {
         let catalog = Catalog::from_strs(

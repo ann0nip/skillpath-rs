@@ -318,6 +318,19 @@ mod tests {
         LlmRequest::new("system", "user")
     }
 
+    #[test]
+    fn backoff_doubles_from_100_ms_adds_jitter_and_stops_at_800_ms() {
+        for (retry_number, base_ms) in [(1, 100), (2, 200), (3, 400), (4, 800), (9, 800)] {
+            for _ in 0..50 {
+                let ms = backoff(retry_number).as_millis();
+                assert!(
+                    (base_ms..=2 * base_ms).contains(&ms),
+                    "retry {retry_number}: {ms} ms"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn retry_repeats_a_timeout_and_stops_for_a_rejected_key() {
         let timeouts = ScriptedLlm::steps(vec![Err(LlmError::Timeout), Ok(LlmResponse::new("ok"))]);
