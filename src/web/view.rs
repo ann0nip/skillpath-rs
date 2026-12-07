@@ -47,7 +47,6 @@ struct DayChoice {
 }
 
 struct SkillChoice {
-    id: u32,
     name: String,
 }
 
@@ -813,16 +812,17 @@ fn skill_rows(catalog: &Catalog, profile: &Profile) -> Vec<SkillRow> {
     rows
 }
 
+/// The picker fills in the name; the form looks it up in the catalog.
+/// `skills()` is in id order and the sort is stable, so equal names keep it.
 fn skill_choices(catalog: &Catalog) -> Vec<SkillChoice> {
     let mut options: Vec<_> = catalog
         .skills()
         .into_iter()
-        .map(|(id, name)| SkillChoice {
-            id: id.get(),
+        .map(|(_, name)| SkillChoice {
             name: name.to_owned(),
         })
         .collect();
-    options.sort_by(|left, right| left.name.cmp(&right.name).then(left.id.cmp(&right.id)));
+    options.sort_by(|left, right| left.name.cmp(&right.name));
     options
 }
 
